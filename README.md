@@ -1,6 +1,6 @@
 # Dịch một clip tiếng Trung
 
-Bản thử dành cho clip rõ lời, một hoặc nhiều câu và có đủ khoảng trống cho lời Việt; định vị phụ đề gốc vẫn đang thử nghiệm. Các đoạn được dịch cùng ngữ cảnh và đọc tuần tự ở nhịp 1,6×; nếu độ trễ một đoạn vượt 1,5 giây hoặc câu cuối không vừa, lệnh dừng và báo khoảng thời gian nguồn. Chưa kiểm chứng chất lượng toàn luồng bằng model thật; không coi video được tạo là bằng chứng bản dịch chính xác. Bản này dừng nếu lời đọc không vừa video hoặc phụ đề không vừa hai dòng, các lượt phụ đề dài được chia trước khi tổng hợp giọng và dùng thời lượng giọng thực cho từng lượt; ngữ điệu qua ranh giới lượt cần được nghe kiểm chứng; chưa hỗ trợ kiểm tra độ tin cậy nhận dạng.
+Bản thử dành cho clip rõ lời, một hoặc nhiều câu và có đủ khoảng trống cho lời Việt; định vị phụ đề gốc vẫn đang thử nghiệm. Các đoạn được dịch cùng ngữ cảnh và đọc tuần tự ở nhịp 1,6×; nếu độ trễ một đoạn vượt 1,5 giây hoặc câu cuối không vừa, lệnh dừng và báo khoảng thời gian nguồn. Chưa kiểm chứng chất lượng toàn luồng bằng model thật; không coi video được tạo là bằng chứng bản dịch chính xác. Bản này dừng nếu lời đọc không vừa video hoặc phụ đề không vừa hai dòng, các lượt phụ đề dài được chia trước khi tổng hợp giọng và dùng thời lượng giọng thực cho từng lượt; ngữ điệu qua ranh giới lượt cần được nghe kiểm chứng; độ tin cậy nhận dạng chưa được hiệu chuẩn; chỉ dùng token kém chắc chắn để chọn tối đa ba mẫu OCR hỗ trợ và giữ ASR khi chưa đủ bằng chứng.
 
 ## Chuẩn bị
 

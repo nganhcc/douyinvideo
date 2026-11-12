@@ -45,6 +45,10 @@ class CommandTests(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('không đọc được', result.stderr.lower())
+            timing = [json.loads(line.removeprefix('PIPELINE_TIMING ')) for line in result.stderr.splitlines() if line.startswith('PIPELINE_TIMING ')][-1]
+            self.assertEqual(timing['status'], 'failed')
+            self.assertEqual(timing['failed_phase'], 'preflight')
+            self.assertGreaterEqual(timing['total_seconds'], timing['phases_seconds']['preflight'])
             self.assertFalse(output.exists())
 
     def test_transient_probe_failure_is_retried_then_reports_missing_model(self):

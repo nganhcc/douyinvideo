@@ -24,6 +24,31 @@ import urllib.error
 ROOT = Path(__file__).resolve().parent
 
 
+
+class PipelineTiming:
+    """Wall time for sequential major phases, including a partially failed phase."""
+    def __init__(self):
+        self.started = self.phase_started = time.monotonic()
+        self.phase = 'preflight'
+        self.phases = {}
+
+    def start(self, phase):
+        now = time.monotonic()
+        self.phases[self.phase] = now - self.phase_started
+        print('PIPELINE_PHASE ' + json.dumps({'phase': self.phase, 'seconds': round(self.phases[self.phase], 6)}), file=sys.stderr, flush=True)
+        self.phase, self.phase_started = phase, now
+
+    def finish(self, success):
+        now = time.monotonic()
+        self.phases[self.phase] = now - self.phase_started
+        report = {'status': 'success' if success else 'failed',
+                  'phases_seconds': {key: round(value, 6) for key, value in self.phases.items()},
+                  'total_seconds': round(now - self.started, 6)}
+        if not success:
+            report['failed_phase'] = self.phase
+        print('PIPELINE_TIMING ' + json.dumps(report), file=sys.stderr, flush=True)
+
+
 def communicate_progress(process, timeout):
     """Drain both pipes concurrently; keep JSON stdout and a bounded stderr tail."""
     stdout, stderr = bytearray(), bytearray()
@@ -354,6 +379,7 @@ def checked_ocr_subtitles(video, segments, duration, visual, temp):
         raise RuntimeError('TTVIDEO_OCR_TIMEOUT phải lớn hơn 0 và không quá 172800 giây')
     manifest_path = temp / 'ocr-manifest.json'
     manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+    print('OCR manifest ' + json.dumps(manifest), file=sys.stderr, flush=True)
     print(f"OCR requested samples={len(manifest['samples'])} extra={manifest['extra_samples']}/3", file=sys.stderr, flush=True)
     result = run(executable + [str(video), str(duration), str(temp), str(manifest_path)], 'Định vị phụ đề gốc', timeout=timeout, attempts=1, progress=True)
     result_data = json.loads(result.stdout)
@@ -548,7 +574,7 @@ def remove_silent_asr_fragments(fragments, source):
     return kept
 
 
-def process(video, output, model, temp):
+def process(video, output, model, temp, timing):
     info = probe(video)
     streams = info['streams']
     visual = next((s for s in streams if s['codec_type'] == 'video'), None)
@@ -590,6 +616,7 @@ def process(video, output, model, temp):
             raise ValueError('không có qwen3:8b')
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise RuntimeError(f'Thiếu Ollama hoặc model qwen3:8b local: {exc}; chuẩn bị model và chạy Ollama trên localhost theo README') from exc
+    timing.start('asr')
     source = temp / 'source.wav'
     run(['ffmpeg', '-v', 'error', '-y', '-i', str(video), '-vn', '-ar', '16000', '-ac', '1', str(source)], 'Tách âm thanh')
     prefix = temp / 'speech'
@@ -605,8 +632,10 @@ def process(video, output, model, temp):
                 or start < 0 or end <= start or end > (duration + .1) * 1000
                 or (index and start < fragments[index - 1]['offsets']['from'])):
             raise RuntimeError('Timestamp lời thoại không hợp lệ')
+    timing.start('ocr')
     subtitle_regions, ocr_frames = locate_subtitles(video, fragments, duration, visual, temp)
     reconcile_unclear_speech(fragments, ocr_frames, int(visual['height']), subtitle_regions)
+    timing.start('translation')
     segments = []
     for index, fragment in enumerate(fragments):
         start, end = fragment['offsets']['from'], fragment['offsets']['to']
@@ -622,6 +651,7 @@ def process(video, output, model, temp):
         else:
             segments.append({'text': fragment['text'].strip(), 'offsets': {'from': start, 'to': end}, 'source_ids': [index + 1]})
     translations = translate(segments)
+    timing.start('tts_alignment')
     os.environ['HF_HUB_OFFLINE'] = '1'
     os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'
     os.environ.setdefault('HF_HUB_CACHE', str(ROOT / '.models' / 'hf-voice'))
@@ -681,6 +711,7 @@ def process(video, output, model, temp):
         previous_end = end
         print(f'Đoạn {index + 1} nguồn {source_start:.2f}–{source_end:.2f}s (mảnh {",".join(map(str, segment["source_ids"]))}): {segment["text"].strip()} | Việt {start:.2f}–{end:.2f}s (1.6x): {vietnamese}', flush=True)
 
+    timing.start('encode_validation')
     candidate = temp / 'result.mp4'
     inputs = ['-i', str(video)]
     filters = []
@@ -748,12 +779,17 @@ def main():
         print('Lỗi: đầu ra đã tồn tại hoặc trùng đầu vào', file=sys.stderr)
         return 1
     model = Path(os.environ.get('TTVIDEO_WHISPER_MODEL', str(ROOT / '.models/whisper/ggml-large-v3-turbo.bin')))
+    timing = PipelineTiming()
+    success = False
     try:
         with tempfile.TemporaryDirectory(prefix='.ttvideo-', dir=output.parent) as directory:
-            process(video, output, model, Path(directory))
+            process(video, output, model, Path(directory), timing)
+        success = True
     except Exception as exc:
         print(f'Lỗi: {exc}', file=sys.stderr)
         return 1
+    finally:
+        timing.finish(success)
     print(f'Video hoàn chỉnh: {output}')
     return 0
 

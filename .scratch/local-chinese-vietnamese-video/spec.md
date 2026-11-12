@@ -8,7 +8,7 @@ Người dùng có các file video tiếng Trung, thường là video ngắn ki�
 
 Video thường có lời thoại gốc và phụ đề gốc đã nằm trong hình. Ngoài ra còn có chữ trong cảnh như biển hiệu, sơ đồ hoặc nội dung trang web. Người dùng chỉ muốn dịch lời thoại gốc; dịch mọi chữ Trung trong hình sẽ đưa nội dung không liên quan vào giọng đọc Việt và phụ đề Việt.
 
-Đầu ra cần có giọng nữ miền Bắc đọc nhanh nhưng vẫn hiểu được, phụ đề Việt ngay trên phụ đề gốc, không chồng câu hoặc tràn khung. Công cụ cần chạy trên máy cá nhân, ưu tiên miễn phí và không gửi video đến dịch vụ ngoài.
+Đầu ra cần có giọng nữ miền Bắc đọc nhanh nhưng vẫn hiểu được, phụ đề Việt ở vị trí ước lượng từ các mẫu phụ đề gốc (mặc định gần đáy), không chồng câu hoặc tràn khung; chấp nhận che chữ gốc/chữ trong cảnh giữa hai lần quét. Công cụ cần chạy trên máy cá nhân, ưu tiên miễn phí và không gửi video đến dịch vụ ngoài.
 
 ## Solution
 
@@ -142,7 +142,7 @@ Phụ đề Việt màu vàng, đậm, viết hoa, tối đa hai dòng, hiển t
 
 - Nhận URL và tải trực tiếp từ TikTok/YouTube; xử lý hàng loạt.
 - Giao diện web/desktop, trình chỉnh sửa timeline và bước duyệt/sửa thủ công bắt buộc trước khi xuất.
-- Dịch, xóa, che hoặc thay chữ trong cảnh; xóa hoặc thay thế phụ đề gốc.
+- Dịch, xóa, cố ý che hoặc thay chữ trong cảnh; xóa hoặc thay thế phụ đề gốc. Chấp nhận phụ đề Việt tạm chồng chữ gốc/chữ trong cảnh giữa hai mẫu vị trí.
 - Đổi giọng theo nhân vật, clone giọng, lip-sync và giữ giọng người gốc bằng công nghệ nhân bản.
 - API trả phí, cloud inference tự động, server công khai hoặc hỗ trợ nhiều người dùng đồng thời.
 - Bảo đảm mọi container/codec hoặc video dài không giới hạn; kiểm chứng video 10/60 phút.

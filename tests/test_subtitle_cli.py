@@ -249,6 +249,11 @@ class PaddleOCR:
                 self.assertIn('lời thoại' if unresolved or disagreement or strong_disagreement or quiet_unclear else 'bản dịch' if han_translation else 'phụ đề gốc', result.stderr.lower())
                 return
             self.assertEqual(result.returncode, 0, result.stderr)
+            timing = [json.loads(line.removeprefix('PIPELINE_TIMING ')) for line in result.stderr.splitlines() if line.startswith('PIPELINE_TIMING ')][-1]
+            self.assertEqual(timing['status'], 'success')
+            self.assertEqual(set(timing['phases_seconds']), {'preflight', 'asr', 'ocr', 'translation', 'tts_alignment', 'encode_validation'})
+            self.assertTrue(all(value >= 0 for value in timing['phases_seconds'].values()))
+            self.assertGreaterEqual(timing['total_seconds'], sum(timing['phases_seconds'].values()) - .01)
             if ocr_case:
                 self.assertIn('OCR fallback:', result.stderr)
                 self.assertIn('你好世界 | Việt', result.stdout)
