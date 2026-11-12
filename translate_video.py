@@ -240,7 +240,7 @@ def process(video, output, model, temp):
             raise RuntimeError(f'Timestamp lời thoại không hợp lệ: {start / 1000:.2f}–{end / 1000:.2f}s')
         previous = segments[-1] if segments else None
         if (previous and start - previous['offsets']['to'] <= 400
-                and end - previous['offsets']['from'] <= 5000
+                and end - previous['offsets']['from'] <= 6000
                 and not previous['text'].rstrip().endswith(('。', '！', '？', '.', '!', '?'))):
             previous['text'] += fragment['text'].strip()
             previous['offsets']['to'] = max(previous['offsets']['to'], end)
