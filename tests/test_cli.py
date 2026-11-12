@@ -36,6 +36,40 @@ class CommandTests(unittest.TestCase):
             self.assertIn('không đọc được', result.stderr.lower())
             self.assertFalse(output.exists())
 
+    def test_transient_probe_failure_is_retried_then_reports_missing_model(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video = root / 'video.mp4'
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine', '-t', '1', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            real_probe = subprocess.check_output(['which', 'ffprobe'], text=True).strip()
+            fake = root / 'ffprobe'
+            counter = root / 'calls'
+            fake.write_text("#!/usr/bin/env python3\nimport os,sys\np=" + repr(str(counter)) + "\nn=int(open(p).read()) if os.path.exists(p) else 0\nopen(p,'w').write(str(n+1))\nif n==0: sys.exit(75)\nos.execv(" + repr(real_probe) + ", [" + repr(real_probe) + "] + sys.argv[1:])\n")
+            fake.chmod(0o755)
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(root / 'missing.bin'))
+            result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video)], env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('model whisper', result.stderr.lower())
+            self.assertEqual(counter.read_text(), '2')
+            self.assertFalse((root / 'video-vi.mp4').exists())
+
+    def test_persistent_temporary_failure_stops_after_three_attempts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video = root / 'video.mp4'
+            video.touch()
+            counter = root / 'calls'
+            fake = root / 'ffprobe'
+            fake.write_text("#!/usr/bin/env python3\nimport os,sys\np=" + repr(str(counter)) + "\nn=int(open(p).read()) if os.path.exists(p) else 0\nopen(p,'w').write(str(n+1))\nprint('temporary failure', file=sys.stderr)\nsys.exit(75)\n")
+            fake.chmod(0o755)
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'])
+            result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video)], env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('không đọc được', result.stderr.lower())
+            self.assertIn('temporary failure', result.stderr)
+            self.assertEqual(counter.read_text(), '3')
+            self.assertFalse((root / 'video-vi.mp4').exists())
+
     def test_missing_model_fails_without_publishing_output(self):
         with tempfile.TemporaryDirectory() as directory:
             video = Path(directory) / 'video.mp4'
@@ -274,6 +308,7 @@ class SuccessTests(unittest.TestCase):
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
             whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'你好','offsets':{'from':0,'to':1000}}]}))\n")
+            whisper.write_text(whisper.read_text().replace("import json,sys\n", "import json,sys,os\nif os.environ.get('RACE_OUTPUT'): open(os.environ['RACE_OUTPUT'], 'w').write('existing')\n"))
             whisper.chmod(0o755)
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
             ocr = root / 'ocr.py'
@@ -291,6 +326,12 @@ class SuccessTests(unittest.TestCase):
             threading.Thread(target=server.serve_forever, daemon=True).start()
             env = dict(os.environ, TTVIDEO_OCR_COMMAND=str(ocr), TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
             try:
+                raced = root / 'raced.mp4'
+                race_env = dict(env, RACE_OUTPUT=str(raced))
+                collision = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(raced)], env=race_env, capture_output=True, text=True)
+                self.assertNotEqual(collision.returncode, 0)
+                self.assertEqual(raced.read_text(), 'existing')
+                self.assertNotIn('Video hoàn chỉnh', collision.stdout)
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
             finally:
                 server.shutdown()

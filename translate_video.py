@@ -12,16 +12,25 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+import urllib.error
 
 ROOT = Path(__file__).resolve().parent
 
 
 def run(command, stage):
-    try:
-        return subprocess.run(command, check=True, capture_output=True, text=True)
-    except (subprocess.CalledProcessError, OSError) as exc:
-        detail = getattr(exc, 'stderr', '') or str(exc)
-        raise RuntimeError(f'{stage}: {detail[-1000:]}') from exc
+    # EX_TEMPFAIL and timeouts are explicitly recoverable. Other process failures
+    # (bad input, missing executable, codec/model errors) are not retried.
+    for attempt in range(3):
+        try:
+            return subprocess.run(command, check=True, capture_output=True, text=True, timeout=600)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
+            transient = isinstance(exc, subprocess.TimeoutExpired) or (isinstance(exc, subprocess.CalledProcessError) and exc.returncode == 75)
+            if transient and attempt < 2:
+                continue
+            detail = getattr(exc, 'stderr', '') or str(exc)
+            if isinstance(detail, bytes):
+                detail = detail.decode(errors='replace')
+            raise RuntimeError(f'{stage}: {detail[-1000:]}') from exc
 
 
 def probe(path):
@@ -88,6 +97,13 @@ def translate(segments):
                 break
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 error = str(exc) or error
+                # Missing service/model and other client errors cannot be fixed by
+                # splitting translation batches. Server errors and timeouts may.
+                permanent = (isinstance(exc, urllib.error.HTTPError) and exc.code not in (408, 429) and exc.code < 500) or (isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, ConnectionRefusedError))
+                if permanent:
+                    start = segments[offset]['offsets']['from'] / 1000
+                    end = segments[stop - 1]['offsets']['to'] / 1000
+                    raise RuntimeError(f'Dịch Qwen3-8B local {start:.2f}–{end:.2f}s: {error}') from exc
                 if attempt == 2 and stop - offset > 1:
                     pending[0:0] = [(i, i + 1) for i in range(offset, stop)]
                     break
@@ -273,9 +289,12 @@ def process(video, output, model, temp):
             raise RuntimeError(f'Phụ đề {source_start:.2f}–{source_end:.2f}s: {exc}') from exc
         voices = []
         for number, chunk in enumerate(chunks):
-            audio = tts.infer(chunk, voice='Mai Anh', temperature=0.8)
-            if audio.size == 0 or not np.isfinite(audio).all() or np.max(np.abs(audio)) < 1e-5:
-                raise RuntimeError(f'Giọng Mai Anh rỗng, im lặng hoặc không hữu hạn tại {source_start:.2f}–{source_end:.2f}s')
+            for attempt in range(3):
+                audio = tts.infer(chunk, voice='Mai Anh', temperature=0.8)
+                if audio.size and np.isfinite(audio).all() and np.max(np.abs(audio)) >= 1e-5:
+                    break
+            else:
+                raise RuntimeError(f'Giọng Mai Anh rỗng, im lặng hoặc không hữu hạn tại {source_start:.2f}–{source_end:.2f}s sau 3 lượt')
             baseline, voice = temp / f'baseline-{index}-{number}.wav', temp / f'voice-{index}-{number}.wav'
             tts.save(audio, baseline)
             run(['ffmpeg', '-v', 'error', '-y', '-i', str(baseline), '-af', 'atempo=1.6', str(voice)], 'Điều chỉnh nhịp giọng')
@@ -333,7 +352,18 @@ def process(video, output, model, temp):
     filters.append('[orig]' + ''.join(f'[voice{i}]' for i in range(len(clips))) + f'amix=inputs={len(clips) + 1}:duration=first:normalize=0,alimiter=limit=0.95[a]')
     run(['ffmpeg', '-v', 'error', '-y', *inputs, '-filter_complex', ';'.join(filters), '-map', f'[v{visual_count - 1}]', '-map', '[a]', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-t', str(duration), '-movflags', '+faststart', str(candidate)], 'Ghép video')
     run(['ffmpeg', '-v', 'error', '-i', str(candidate), '-f', 'null', '-'], 'Kiểm tra giải mã đầu ra')
-    os.replace(candidate, output)
+    result_info = probe(candidate)
+    result_video = next((stream for stream in result_info['streams'] if stream['codec_type'] == 'video'), None)
+    result_audio = next((stream for stream in result_info['streams'] if stream['codec_type'] == 'audio'), None)
+    result_duration = float(result_info['format']['duration'])
+    if (not result_video or not result_audio or result_video.get('codec_name') != 'h264'
+            or result_audio.get('codec_name') != 'aac'
+            or (result_video.get('width'), result_video.get('height')) != (visual.get('width'), visual.get('height'))
+            or not math.isfinite(result_duration) or abs(result_duration - duration) > .15):
+        raise RuntimeError('Kiểm tra media đầu ra: luồng, codec, kích thước hoặc thời lượng không hợp lệ')
+    # Hard-link publication is atomic and fails if another process created the
+    # destination while processing; candidate and output share a filesystem.
+    os.link(candidate, output)
 
 
 def main():
