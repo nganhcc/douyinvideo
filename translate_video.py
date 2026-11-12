@@ -368,7 +368,7 @@ def locate_subtitles(video, segments, duration, visual, temp):
                 if sampled:
                     timestamp = frame.get('time')
                     if (type(timestamp) not in (int, float) or not math.isfinite(timestamp)
-                            or not previous_time < timestamp <= duration or len(frames) >= count):
+                            or not 0 <= timestamp <= duration or not previous_time < timestamp or len(frames) >= count):
                         raise RuntimeError('Ngân sách/kết quả OCR lấy mẫu không hợp lệ')
                     previous_time = timestamp
                 frames.append(frame)
@@ -381,48 +381,30 @@ def locate_subtitles(video, segments, duration, visual, temp):
     frames.finish()
     if not frames or (not any(frame.get('boxes') for frame in frames) and not all(frame.get('blank') is True or frame.get('detector_checked') is True for frame in frames)):
         raise RuntimeError('Không đủ bằng chứng OCR để xác định phụ đề gốc hoặc vùng chữ an toàn')
-    if any(frame.get('unrecognized') for frame in frames):
-        raise RuntimeError('Có vùng chữ không nhận dạng được, chưa xác định an toàn cho phụ đề gốc')
     width, height = int(visual['width']), int(visual['height'])
     chinese = lambda text: ''.join(c for c in text if '\u4e00' <= c <= '\u9fff')
-    regions = []
     db = frames.db
-    db.execute('CREATE TABLE region_items (region INTEGER, time REAL, text TEXT, matched INTEGER, outside INTEGER)')
+    db.execute('CREATE TABLE matches (time REAL, top INTEGER, text TEXT, matched INTEGER, outside INTEGER)')
     for frame in frames:
         time = float(frame['time'])
-        speech = chinese(''.join(s['text'] for s in segments if s['offsets']['from'] / 1000 - 1 <= time <= s['offsets']['to'] / 1000 + 1))
+        speech = chinese(''.join(s['text'] for s in segments
+                                 if s['offsets']['from'] / 1000 <= time <= s['offsets']['to'] / 1000))
         for item in frame['boxes']:
             x1, y1, x2, y2 = item['box']
             text = chinese(item['text'])
             if not text or not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
                 continue
+            confidence = item.get('confidence')
+            if confidence is not None and (not isinstance(confidence, (int, float))
+                                           or not math.isfinite(confidence) or confidence < .8):
+                continue
+            # A sparse observation needs both speech agreement and plausible
+            # subtitle layout. Unrelated scene text provides no position mark.
             outside = y1 < height * .5 or x2 < width * .2 or x1 > width * .8
             common = sum(block.size for block in SequenceMatcher(None, text, speech, autojunk=False).get_matching_blocks())
-            match = common >= 2 and common / len(text) >= .5
-            region = next((r for r in regions if abs(r['top'] - y1) <= height * .04), None)
-            if region is None:
-                region = {'top': y1, 'id': len(regions)}
-                regions.append(region)
-            region['top'] = min(region['top'], y1)
-            db.execute('INSERT INTO region_items VALUES (?, ?, ?, ?, ?)', (region['id'], time, text, match, outside))
-    db.execute('CREATE INDEX region_id ON region_items(region)')
-    db.execute('CREATE TABLE matches (time REAL, top INTEGER, text TEXT, matched INTEGER, outside INTEGER)')
-    has_supported_region = db.execute('SELECT EXISTS(SELECT 1 FROM region_items WHERE matched AND NOT outside)').fetchone()[0]
-    for region in regions:
-        rid = region['id']
-        times, texts, matched, outside = db.execute(
-            'SELECT count(DISTINCT time), count(DISTINCT text), max(matched), max(outside) FROM region_items WHERE region = ?', (rid,)).fetchone()
-        if times == len(frames) and texts == 1:
-            if matched:
-                raise RuntimeError('Chữ trùng lời thoại nhưng không đổi theo thời gian; chưa xác định được phụ đề gốc')
-            continue
-        if outside:
-            if has_supported_region and not matched:
-                continue
-            raise RuntimeError('Chữ Trung thay đổi ở vùng chưa hỗ trợ xác định phụ đề gốc')
-        if times < 2 or not matched:
-            raise RuntimeError('Không đủ bằng chứng xác định vùng phụ đề gốc an toàn')
-        db.execute('INSERT INTO matches SELECT time, ?, text, matched, outside FROM region_items WHERE region = ? AND matched', (region['top'], rid))
+            matched = common >= 2 and common / len(text) >= .5
+            if matched and not outside:
+                db.execute('INSERT INTO matches VALUES (?, ?, ?, ?, ?)', (time, y1, text, True, False))
     db.execute('CREATE INDEX matches_time ON matches(time)')
     db.commit()
     return OCRMatches(db), frames
@@ -618,10 +600,15 @@ def process(video, output, model, temp):
             raise RuntimeError(f'Timestamp lời thoại không hợp lệ: {source_start:.2f}–{source_end:.2f}s')
         # Render each cue as a distinct utterance. Its measured audio duration
         # gives an actual boundary between the words displayed and spoken.
-        nearby = list(subtitle_regions.within(source_start - 1, source_end + 1))
-        active = [item for item in nearby if source_start <= item[0] <= source_end]
-        relevant = active or nearby
-        above = min((item[1] for item in relevant), default=None)
+        known = list(subtitle_regions.within(float('-inf'), source_start))
+        latest = max((item[0] for item in known), default=None)
+        above = min((item[1] for item in known if item[0] == latest), default=None)
+        # Reserve two lines before splitting so every chunk in this utterance
+        # uses the same position, including a bottom fallback for high regions.
+        height = int(visual['height'])
+        line_height = round(max(16, round(height * .045)) * 1.35)
+        if above is not None and above - max(4, round(height * .015)) - 2 * line_height < max(4, round(height * .02)):
+            above = None
         try:
             chunks = subtitle_chunks(vietnamese, int(visual['width']), int(visual['height']), temp, index, above)
         except RuntimeError as exc:
@@ -652,18 +639,6 @@ def process(video, output, model, temp):
             subtitle_image(chunk, int(visual['width']), int(visual['height']), caption, above)
             cues.append((caption, cue_start, cue_end))
             cue_start = cue_end
-        from PIL import Image
-        for caption, cue_start, cue_end in cues:
-            with Image.open(caption) as caption_image:
-                bounds = caption_image.getbbox()
-            if bounds:
-                left, top, right, bottom = bounds
-                for frame in ocr_frames.within(cue_start - 1, cue_end + 1):
-                    for item in frame['boxes']:
-                        x1, y1, x2, y2 = item['box']
-                        margin = max(4, round(int(visual['height']) * .015))
-                        if left < x2 + margin and right > x1 - margin and top < y2 + margin and bottom > y1 - margin:
-                            raise RuntimeError(f'Không có vùng phụ đề gốc và chữ trong cảnh an toàn để đặt phụ đề Việt tại {cue_start:.2f}–{cue_end:.2f}s')
         for (voice, _), cue in zip(voices, cues):
             clips.append((voice, [cue], cue[1], cue[2]))
         previous_end = end

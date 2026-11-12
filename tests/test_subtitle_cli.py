@@ -24,7 +24,7 @@ class FakeOllamaHandler(BaseHTTPRequestHandler):
 
 
 class SubtitleCommandTests(unittest.TestCase):
-    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False, unclear=False, unresolved=False, clear_difference=False, disagreement=False, moving=False, size=None, changing_scene=False, strong_disagreement=False, low_multi=False, streamed=False, silent_hallucination=False, quiet_unclear=False, zero_hallucination=False, leading_silence=False, progress=False, cancel=False, ocr_timeout=False, sampled=False, excessive_samples=False, schedule=None, sampled_worker=False):
+    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False, unclear=False, unresolved=False, clear_difference=False, disagreement=False, moving=False, size=None, changing_scene=False, strong_disagreement=False, low_multi=False, streamed=False, silent_hallucination=False, quiet_unclear=False, zero_hallucination=False, leading_silence=False, progress=False, cancel=False, ocr_timeout=False, sampled=False, excessive_samples=False, schedule=None, sampled_worker=False, placement=None):
         try:
             import PIL  # noqa
             import numpy  # noqa
@@ -48,7 +48,7 @@ class SubtitleCommandTests(unittest.TestCase):
                 background = background.replace('rate=10', 'rate=1')
             if sampled_worker == 'vfr':
                 filter_graph += ",select='not(eq(mod(n,3),1))'"
-            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', background, '-f', 'lavfi', '-i', ('sine=frequency=1000:sample_rate=22050,volume=0.01,volume=0:enable=\'gte(t,3)\'' if silent_hallucination or zero_hallucination else 'sine=frequency=1000:sample_rate=22050,volume=0.01,volume=0:enable=\'lt(t,2)\'' if leading_silence else 'sine=frequency=1000:sample_rate=22050,volume=0.01'), '-vf', filter_graph, '-t', str(schedule['duration']) if schedule else '0.2' if sampled_worker == 'short' else '0.8' if sampled_worker == 'same-frame' else '5', '-c:v', 'mpeg4', '-fps_mode', 'vfr', '-c:a', 'aac', str(video)], check=True)
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', background, '-f', 'lavfi', '-i', ('sine=frequency=1000:sample_rate=22050,volume=0.01,volume=0:enable=\'gte(t,3)\'' if silent_hallucination or zero_hallucination else 'sine=frequency=1000:sample_rate=22050,volume=0.01,volume=0:enable=\'lt(t,2)\'' if leading_silence else 'sine=frequency=1000:sample_rate=22050,volume=0.01'), '-vf', filter_graph, '-t', str(placement.get('duration', 5)) if placement else str(schedule['duration']) if schedule else '0.2' if sampled_worker == 'short' else '0.8' if sampled_worker == 'same-frame' else '5', '-c:v', 'mpeg4', '-fps_mode', 'vfr', '-c:a', 'aac', str(video)], check=True)
             fake_bin = root / 'bin'
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
@@ -73,6 +73,8 @@ class SubtitleCommandTests(unittest.TestCase):
                 whisper.write_text(whisper.read_text().replace("'from':500", "'from':0" if sampled_worker in ('short', 'same-frame') else "'from':550").replace("'to':2500", "'to':100" if sampled_worker in ('short', 'same-frame') else "'to':2500"))
             if schedule:
                 whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(" + repr(json.dumps({'transcription': schedule['fragments']})) + ")\n")
+            if placement:
+                whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(" + repr(json.dumps({'transcription': placement['fragments']})) + ")\n")
             whisper.chmod(0o755)
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
             # OCR adapter is a substitute for the local model, and reports the two marked regions.
@@ -109,6 +111,8 @@ class SubtitleCommandTests(unittest.TestCase):
             if moving:
                 whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'你好世界。','offsets':{'from':500,'to':1500}},{'text':'再见朋友。','offsets':{'from':3000,'to':4000}}]}))\n")
                 ocr.write_text("import json; print(json.dumps([{'time':t,'boxes':([{'text':'你好世界','box':[60,190,260,202]},{'text':'你好世界','box':[60,205,260,217]}] if t in (1,2) else [{'text':'再见朋友','box':[60,150,260,162]},{'text':'再见朋友','box':[60,165,260,177]}] if t in (3,4) else [])} for t in range(5)]))")
+            if placement:
+                ocr.write_text("import json; print(" + repr(json.dumps(placement['frames'])) + ")")
             if streamed:
                 original = ocr.read_text()
                 ocr.write_text("import contextlib,io,json,sys,pathlib\nout=io.StringIO()\nwith contextlib.redirect_stdout(out):\n" + ''.join(' ' + line + '\n' for line in original.splitlines()) + "frames=json.loads(out.getvalue())\np=pathlib.Path(sys.argv[3])/'ocr-frames.jsonl'\np.write_text(''.join(json.dumps(frame,ensure_ascii=False)+'\\n' for frame in frames))\nprint(json.dumps({'jsonl':str(p),'count':len(frames)}))\n")
@@ -128,6 +132,10 @@ class SubtitleCommandTests(unittest.TestCase):
             class Handler(FakeOllamaHandler):
                 def do_POST(self):
                     self.rfile.read(int(self.headers['Content-Length']))
+                    if placement:
+                        self.send_response(200); self.end_headers()
+                        self.wfile.write(json.dumps({'message': {'content': json.dumps([{'id': i + 1, 'translation': text} for i, text in enumerate(placement['translations'])])}}).encode())
+                        return
                     self.send_response(200); self.end_headers(); self.wfile.write(json.dumps({"message":{"content":json.dumps([{"id":1,"translation":"Xin 你好" if han_translation else "Xin chao"}] + ([{"id":2,"translation":"Tam biet"}] if moving else []))}}).encode())
                 def log_message(self, *args): pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
@@ -212,12 +220,24 @@ class PaddleOCR:
                 if ocr_timeout:
                     self.assertIn('Hết thời gian', result.stderr)
                 return
-            if unmatched or overlap or static or han_translation or empty or no_boxes or near or high or unknown or unresolved or disagreement or strong_disagreement or quiet_unclear:
+            if han_translation or empty or no_boxes or unresolved or disagreement or strong_disagreement or quiet_unclear:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(output.exists())
                 self.assertIn('lời thoại' if unresolved or disagreement or strong_disagreement or quiet_unclear else 'bản dịch' if han_translation else 'phụ đề gốc', result.stderr.lower())
                 return
             self.assertEqual(result.returncode, 0, result.stderr)
+            if placement:
+                from PIL import Image
+                for n, (timestamp, minimum, maximum) in enumerate(placement['positions']):
+                    frame = root / f'placement-{n}.png'
+                    subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(timestamp), '-i', str(output), '-frames:v', '1', str(frame)], check=True)
+                    image = Image.open(frame).convert('RGB')
+                    yellow = [y for y in range(image.height) for x in range(image.width)
+                              if (lambda pixel: pixel[0] > 170 and pixel[1] > 140 and pixel[2] < 100)(image.getpixel((x, y)))]
+                    self.assertTrue(yellow, f'No caption at {timestamp}')
+                    self.assertGreaterEqual(max(yellow), minimum)
+                    self.assertLessEqual(max(yellow), maximum)
+                return
             if sampled_worker:
                 self.assertIn('OCR samples 2/2 video=2.600/', result.stderr)
                 self.assertIn('OCR samples 1/2 video=1.100/', result.stderr)
@@ -266,7 +286,7 @@ class PaddleOCR:
                               if (lambda p: p[0] > 170 and p[1] > 140 and p[2] < 100)(image.getpixel((x, y)))]
                     self.assertTrue(yellow)
                     positions.append(max(y for _, y in yellow))
-                self.assertLess(positions[0], 190)
+                self.assertGreater(positions[0], 200)
                 self.assertLess(positions[1], 150)
                 self.assertLess(positions[1], positions[0] - 20)
                 return
@@ -276,9 +296,47 @@ class PaddleOCR:
             image = Image.open(frame).convert('RGB')
             yellow = [(x,y) for y in range(240) for x in range(320) if (lambda p: p[0]>170 and p[1]>140 and p[2]<100)(image.getpixel((x,y)))]
             self.assertTrue(yellow)
-            self.assertLess(max(y for _, y in yellow), 190)
+            self.assertGreater(max(y for _, y in yellow), 200)
+            self.assertLessEqual(max(y for _, y in yellow), 218)
             self.assertGreater(image.getpixel((160,197))[0], 200)
             self.assertGreater(image.getpixel((50,67))[2], 150)
+
+    def test_single_sparse_sample_can_place_matching_chinese_subtitle(self):
+        self.run_clip(placement={
+            'fragments': [{'text': '你好世界。', 'offsets': {'from': 500, 'to': 2500}}],
+            'translations': ['Xin chao'],
+            'frames': [{'time': .5, 'boxes': [{'text': '你好世界', 'box': [60, 190, 260, 205], 'confidence': .99}]}],
+            'positions': [(1.0, 160, 189)]})
+
+    def test_position_is_fixed_for_all_chunks_and_updates_only_for_next_sentence(self):
+        self.run_clip(placement={
+            'duration': 7,
+            'fragments': [{'text': '你好世界。', 'offsets': {'from': 500, 'to': 3500}},
+                          {'text': '再见朋友。', 'offsets': {'from': 4000, 'to': 6000}}],
+            'translations': ['Xin chao cac ban rat vui duoc gap lai moi nguoi trong video hom nay', 'Tam biet'],
+            'frames': [
+                {'time': .5, 'boxes': [{'text': '你好世界', 'box': [60, 190, 260, 205]}]},
+                {'time': 1.0, 'boxes': [{'text': '你好世界', 'box': [60, 150, 260, 165]}]},
+                {'time': 2.0, 'boxes': [{'text': '你好世界', 'box': [60, 180, 260, 195]}]},
+                {'time': 3.0, 'unrecognized': True, 'boxes': [{'text': '广告', 'box': [60, 140, 260, 155]}]},
+                {'time': 4.1, 'boxes': [{'text': '再见朋友', 'box': [60, 130, 260, 145]}]}],
+            'positions': [(1.0, 160, 189), (2.4, 160, 189), (5.0, 150, 179)]})
+
+    def test_high_region_without_room_for_two_lines_uses_bottom_for_whole_sentence(self):
+        self.run_clip(size=(320, 96), placement={
+            'fragments': [{'text': '你好世界。', 'offsets': {'from': 500, 'to': 2500}}],
+            'translations': ['Xin chao cac ban rat vui duoc gap lai moi nguoi'],
+            'frames': [{'time': .5, 'boxes': [{'text': '你好世界', 'box': [60, 49, 260, 61]}]}],
+            'positions': [(1.0, 70, 87)]})
+
+    def test_trusted_caption_survives_unrecognized_and_low_confidence_scene_rows(self):
+        self.run_clip(placement={
+            'fragments': [{'text': '你好世界。', 'offsets': {'from': 500, 'to': 2500}}],
+            'translations': ['Xin chao'],
+            'frames': [{'time': .5, 'unrecognized': True, 'boxes': [
+                {'text': '你好世界', 'box': [60, 130, 260, 145], 'confidence': .1},
+                {'text': '你好世界', 'box': [60, 190, 260, 205], 'confidence': .99}]}],
+            'positions': [(1.0, 160, 189)]})
 
     def test_portrait_landscape_and_square_preserve_dimensions_and_safe_margins(self):
         for size in ((240, 320), (320, 240), (240, 240)):
@@ -353,7 +411,7 @@ class PaddleOCR:
     def test_original_subtitle_region_can_change_between_sections(self):
         self.run_clip(moving=True)
 
-    def test_caption_appears_above_original_while_scene_text_is_preserved(self):
+    def test_intro_without_prior_caption_uses_bottom_and_preserves_scene_text(self):
         self.run_clip()
 
     def test_unclear_character_uses_repeated_matching_original_subtitle(self):
@@ -377,13 +435,13 @@ class PaddleOCR:
     def test_unclear_speech_without_independent_correction_fails(self):
         self.run_clip(unresolved=True)
 
-    def test_unmatched_changing_original_text_fails_without_publishing_video(self):
+    def test_unmatched_chinese_text_uses_bottom_fallback(self):
         self.run_clip(unmatched=True)
 
-    def test_scene_text_in_caption_area_fails_without_publishing_video(self):
+    def test_scene_text_overlap_is_accepted(self):
         self.run_clip(overlap=True)
 
-    def test_unchanging_speech_matched_text_is_ambiguous(self):
+    def test_unchanging_speech_matched_sample_does_not_fail(self):
         self.run_clip(static=True)
 
     def test_translation_with_chinese_characters_fails_without_publishing(self):
@@ -395,14 +453,14 @@ class PaddleOCR:
     def test_empty_ocr_boxes_do_not_certify_marked_original_as_safe(self):
         self.run_clip(no_boxes=True)
 
-    def test_text_near_caption_needs_safety_margin(self):
+    def test_text_near_caption_does_not_fail_layout(self):
         self.run_clip(near=True)
 
-    def test_unsupported_high_original_region_does_not_use_bottom_fallback(self):
+    def test_unsupported_high_original_region_uses_bottom_fallback(self):
         self.run_clip(high=True)
 
     def test_complex_picture_without_text_can_use_near_bottom_subtitles(self):
         self.run_clip(complex_clear=True)
 
-    def test_unrecognized_text_region_is_not_treated_as_safe(self):
+    def test_unrecognized_region_uses_bottom_fallback(self):
         self.run_clip(unknown=True)
