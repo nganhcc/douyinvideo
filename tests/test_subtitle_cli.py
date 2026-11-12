@@ -24,7 +24,7 @@ class FakeOllamaHandler(BaseHTTPRequestHandler):
 
 
 class SubtitleCommandTests(unittest.TestCase):
-    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False, unclear=False, unresolved=False, clear_difference=False, disagreement=False, moving=False, size=None, changing_scene=False, strong_disagreement=False, low_multi=False, streamed=False, silent_hallucination=False, quiet_unclear=False, zero_hallucination=False, leading_silence=False, progress=False, cancel=False, ocr_timeout=False, sampled=False, excessive_samples=False, schedule=None, sampled_worker=False, placement=None):
+    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False, unclear=False, unresolved=False, clear_difference=False, disagreement=False, moving=False, size=None, changing_scene=False, strong_disagreement=False, low_multi=False, streamed=False, silent_hallucination=False, quiet_unclear=False, zero_hallucination=False, leading_silence=False, progress=False, cancel=False, ocr_timeout=False, sampled=False, excessive_samples=False, schedule=None, sampled_worker=False, placement=None, ocr_case=None):
         try:
             import PIL  # noqa
             import numpy  # noqa
@@ -77,6 +77,8 @@ class SubtitleCommandTests(unittest.TestCase):
                 whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(" + repr(json.dumps({'transcription': placement['fragments']})) + ")\n")
             whisper.chmod(0o755)
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
+            if quiet_unclear or schedule:
+                (root / 'vieneu.py').write_text((root / 'vieneu.py').read_text().replace('np.arange(44100)', 'np.arange(22050)'))
             # OCR adapter is a substitute for the local model, and reports the two marked regions.
             ocr = root / 'ocr.py'
             ocr.write_text("import json,sys\njson.dump([{'time':0.0,'boxes':[{'text':'广告','box':[20,60,110,75]}]},{'time':1.0,'boxes':[{'text':'广告','box':[20,60,110,75]},{'text':'你好世界','box':[60,190,260,205],'confidence':0.99}]},{'time':2.0,'boxes':[{'text':'广告','box':[20,60,110,75]},{'text':'你好世界','box':[60,190,260,205],'confidence':0.99}]},{'time':3.0,'boxes':[{'text':'广告','box':[20,60,110,75]}]}],sys.stdout)\n")
@@ -113,13 +115,22 @@ class SubtitleCommandTests(unittest.TestCase):
                 ocr.write_text("import json; print(json.dumps([{'time':t,'boxes':([{'text':'你好世界','box':[60,190,260,202]},{'text':'你好世界','box':[60,205,260,217]}] if t in (1,2) else [{'text':'再见朋友','box':[60,150,260,162]},{'text':'再见朋友','box':[60,165,260,177]}] if t in (3,4) else [])} for t in range(5)]))")
             if placement:
                 ocr.write_text("import json; print(" + repr(json.dumps(placement['frames'])) + ")")
-            if streamed:
+            if streamed or (placement and placement.get('sampled')):
                 original = ocr.read_text()
                 ocr.write_text("import contextlib,io,json,sys,pathlib\nout=io.StringIO()\nwith contextlib.redirect_stdout(out):\n" + ''.join(' ' + line + '\n' for line in original.splitlines()) + "frames=json.loads(out.getvalue())\np=pathlib.Path(sys.argv[3])/'ocr-frames.jsonl'\np.write_text(''.join(json.dumps(frame,ensure_ascii=False)+'\\n' for frame in frames))\nprint(json.dumps({'jsonl':str(p),'count':len(frames)}))\n")
+            if placement and placement.get('sampled'):
+                ocr.write_text(ocr.read_text().replace("{'jsonl':str(p),'count':len(frames)}", "{'version':1,'scope':'sampled','requested_count':len(json.load(open(sys.argv[4]))['samples']),'jsonl':str(p),'count':len(frames)}"))
             if schedule:
                 ocr.write_text("import json,sys\nm=json.load(open(sys.argv[4]))\nassert m['samples']==" + repr(schedule['samples']) + "\nassert m['extra_samples']==" + repr(schedule['extra']) + "\nprint('OCR schedule accepted',file=sys.stderr,flush=True)\nsys.exit(23)\n")
             if excessive_samples:
                 ocr.write_text("import json,sys,pathlib\np=pathlib.Path(sys.argv[3])/'ocr-frames.jsonl'\nframes=[{'time':t/10,'detector_checked':True,'boxes':[]} for t in range(50)]\np.write_text(''.join(json.dumps(f)+'\\n' for f in frames))\nprint(json.dumps({'version':1,'scope':'sampled','requested_count':2,'jsonl':str(p),'count':50}))\n")
+            if ocr_case:
+                if ocr_case == 'partial':
+                    ocr.write_text("import json,sys,pathlib\np=pathlib.Path(sys.argv[3])/'ocr-frames.jsonl'\np.write_text(json.dumps({'time':1,'boxes':[]})+'\\n'+'bad json\\n')\nprint(json.dumps({'version':1,'scope':'sampled','requested_count':2,'jsonl':str(p),'count':2}))\n")
+                elif ocr_case == 'failed':
+                    ocr.write_text("import sys; print('worker failed',file=sys.stderr); sys.exit(2)")
+                else:
+                    ocr.write_text("print('invalid json')")
             if sampled:
                 ocr.write_text("import json,sys\nmanifest=json.load(open(sys.argv[4]))\nassert manifest['version']==1 and manifest['scope']=='sampled'\nassert manifest['extra_budget']==3\nassert manifest['samples']==[{'time':1.0,'purposes':['position']},{'time':2.5,'purposes':['position']}]\nprint('OCR manifest accepted: 2 samples',file=sys.stderr)\n" + ocr.read_text())
             if cancel or ocr_timeout:
@@ -131,12 +142,16 @@ class SubtitleCommandTests(unittest.TestCase):
                 ocr.write_text("import sys,time,pathlib\nprint(' ' * 100000, end='', flush=True)\nprint('OCR LIVE 中文', file=sys.stderr, flush=True)\np=pathlib.Path(" + repr(str(root / 'observed')) + ")\nend=time.monotonic()+3\nwhile not p.exists() and time.monotonic()<end: time.sleep(.02)\nif not p.exists(): sys.exit(1)\n" + ocr.read_text())
             class Handler(FakeOllamaHandler):
                 def do_POST(self):
-                    self.rfile.read(int(self.headers['Content-Length']))
+                    payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                    if schedule:
+                        self.send_response(200); self.end_headers()
+                        self.wfile.write(json.dumps({'message': {'content': json.dumps([{'id': item['id'], 'translation': 'Xin chao'} for item in json.loads(payload['messages'][1]['content'])['segments']])}}).encode())
+                        return
                     if placement:
                         self.send_response(200); self.end_headers()
                         self.wfile.write(json.dumps({'message': {'content': json.dumps([{'id': i + 1, 'translation': text} for i, text in enumerate(placement['translations'])])}}).encode())
                         return
-                    self.send_response(200); self.end_headers(); self.wfile.write(json.dumps({"message":{"content":json.dumps([{"id":1,"translation":"Xin 你好" if han_translation else "Xin chao"}] + ([{"id":2,"translation":"Tam biet"}] if moving else []))}}).encode())
+                    self.send_response(200); self.end_headers(); self.wfile.write(json.dumps({"message":{"content":json.dumps([{"id":1,"translation":"Xin 你好" if han_translation else "Xin chao"}] + ([{"id":2,"translation":"Tam biet"}] if moving else [{"id":2,"translation":"Tam biet"}] if quiet_unclear else []))}}).encode())
                 def log_message(self, *args): pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -163,6 +178,12 @@ class PaddleOCR:
                         (directory / filename).touch()
                 env.update(TTVIDEO_OCR_COMMAND=str(ROOT / 'subtitle_ocr.py'),
                            TTVIDEO_OCR_MODELS=str(root / 'models'), TTVIDEO_OCR_TENSOR_CACHE='0')
+            if ocr_case == 'missing-models':
+                env.pop('TTVIDEO_OCR_COMMAND')
+                env.update(TTVIDEO_OCR_PYTHON=sys.executable, TTVIDEO_OCR_MODELS=str(root / 'missing'))
+            if ocr_case == 'missing-runtime':
+                env.pop('TTVIDEO_OCR_COMMAND')
+                env['TTVIDEO_OCR_PYTHON'] = str(root / 'missing-python')
             if ocr_timeout:
                 env['TTVIDEO_OCR_TIMEOUT'] = '.2'
             try:
@@ -203,30 +224,42 @@ class PaddleOCR:
                 self.assertIn('"detector_calls": 1', result.stderr)
                 return
             if schedule:
-                self.assertNotEqual(result.returncode, 0)
                 self.assertIn('OCR schedule accepted', result.stderr)
-                self.assertFalse(output.exists())
+                self.assertIn('OCR fallback:', result.stderr)
+                if schedule['duration'] > 1:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertTrue(output.is_file())
                 return
             if excessive_samples:
-                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn('Ngân sách/kết quả OCR lấy mẫu không hợp lệ', result.stderr)
-                self.assertFalse(output.exists())
+                self.assertTrue(output.exists())
                 return
             if cancel or ocr_timeout:
-                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.returncode, 0, result.stderr) if ocr_timeout else self.assertNotEqual(result.returncode, 0)
                 time.sleep(2.1)
                 self.assertFalse(marker.exists(), 'OCR grandchild survived CLI interrupt')
-                self.assertFalse(output.exists())
+                self.assertEqual(output.exists(), bool(ocr_timeout))
                 if ocr_timeout:
                     self.assertIn('Hết thời gian', result.stderr)
                 return
-            if han_translation or empty or no_boxes or unresolved or disagreement or strong_disagreement or quiet_unclear:
+            if han_translation:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(output.exists())
                 self.assertIn('lời thoại' if unresolved or disagreement or strong_disagreement or quiet_unclear else 'bản dịch' if han_translation else 'phụ đề gốc', result.stderr.lower())
                 return
             self.assertEqual(result.returncode, 0, result.stderr)
+            if ocr_case:
+                self.assertIn('OCR fallback:', result.stderr)
+                self.assertIn('你好世界 | Việt', result.stdout)
+                self.assertTrue(output.is_file())
+                return
+            if quiet_unclear:
+                self.assertIn('字 | Việt', result.stdout)
+                return
             if placement:
+                for source in placement.get('sources', []):
+                    self.assertIn(source + ' | Việt', result.stdout)
                 from PIL import Image
                 for n, (timestamp, minimum, maximum) in enumerate(placement['positions']):
                     frame = root / f'placement-{n}.png'
@@ -256,6 +289,10 @@ class PaddleOCR:
                 self.assertIn('今天给大家推荐一个网站 | Việt', result.stdout)
             if clear_difference:
                 self.assertIn('你好世畀 | Việt', result.stdout)
+            if unresolved or disagreement:
+                self.assertIn('你好世畀 | Việt', result.stdout)
+            if strong_disagreement:
+                self.assertIn('有一帮人在那藏着椰子 | Việt', result.stdout)
             if unclear:
                 self.assertIn('你好世界 | Việt', result.stdout)
                 self.assertNotIn('你好世畀 | Việt', result.stdout)
@@ -300,6 +337,48 @@ class PaddleOCR:
             self.assertLessEqual(max(y for _, y in yellow), 218)
             self.assertGreater(image.getpixel((160,197))[0], 200)
             self.assertGreater(image.getpixel((50,67))[2], 150)
+
+    def test_optional_ocr_failures_keep_asr_without_retry(self):
+        for failure in ('malformed', 'partial', 'failed', 'missing-models', 'missing-runtime'):
+            with self.subTest(failure=failure):
+                self.run_clip(ocr_case=failure)
+
+    def test_sparse_correction_uses_two_actual_observations_without_absence_evidence(self):
+        self.run_clip(placement={
+            'fragments': [{'text': '你好世畀', 'offsets': {'from': 500, 'to': 2500},
+                           'tokens': [{'text': '你好世', 'p': .99}, {'text': '畀', 'p': .1}]}],
+            'translations': ['Xin chao'],
+            'frames': [{'time': t, 'boxes': [{'text': '你好世界', 'box': [60, 190, 260, 205], 'confidence': .99}]} for t in (1, 2.5)],
+            'sampled': True, 'sources': ['你好世界'], 'positions': []})
+
+    def test_conflicting_sampled_corrections_retain_asr(self):
+        self.run_clip(placement={
+            'fragments': [{'text': '你好世畀', 'offsets': {'from': 500, 'to': 2500},
+                           'tokens': [{'text': '你好世', 'p': .99}, {'text': '畀', 'p': .1}]}],
+            'translations': ['Xin chao'],
+            'frames': [{'time': t, 'boxes': [{'text': caption, 'box': [60, 190, 260, 205], 'confidence': .99}]}
+                       for t, caption in ((.7, '你好世界'), (1, '你好世界'), (2, '你好世介'))],
+            'sources': ['你好世畀'], 'positions': []})
+
+    def test_sparse_missing_or_unusable_confidence_and_single_observation_keep_asr(self):
+        for tokens, score, times in (
+                ([{'text': '你好世', 'p': .99}, {'text': '畀', 'p': .1}], .99, (1,)),
+                ([{'text': '你好世', 'p': .99}, {'text': '畀', 'p': .1}], None, (1, 2)),
+                ([{'text': '你好世', 'p': .99}, {'text': '畀', 'p': float('nan')}], .99, (1, 2)),
+                ([{'text': '不匹配', 'p': .1}], .99, (1, 2)),
+                ([], .99, (1, 2)),
+                (None, .99, (1, 2)),
+                ([None], .99, (1, 2)),
+                ({'text': '你好世畀', 'p': .1}, .99, (1, 2)),
+                ([{'text': '你好世畀', 'p': 'invalid'}], .99, (1, 2)),
+                ([{'text': '你好世', 'p': .99}, {'text': '畀', 'p': .1}], float('nan'), (1, 2)),
+                ([{'text': '你好世', 'p': .99}, {'text': '畀', 'p': .1}], .99, (1, 1))):
+            with self.subTest(tokens=tokens, score=score, times=times):
+                self.run_clip(placement={
+                    'fragments': [{'text': '你好世畀', 'offsets': {'from': 500, 'to': 2500}, 'tokens': tokens}],
+                    'translations': ['Xin chao'],
+                    'frames': [{'time': t, 'boxes': [{'text': '你好世界', 'box': [60, 190, 260, 205], 'confidence': score}]} for t in times],
+                    'sources': ['你好世畀'], 'positions': []})
 
     def test_single_sparse_sample_can_place_matching_chinese_subtitle(self):
         self.run_clip(placement={
@@ -429,10 +508,10 @@ class PaddleOCR:
     def test_high_confidence_is_not_proof_when_multiple_characters_disagree(self):
         self.run_clip(strong_disagreement=True)
 
-    def test_moderate_confidence_disagreement_fails_instead_of_guessing(self):
+    def test_moderate_confidence_disagreement_retains_asr(self):
         self.run_clip(disagreement=True)
 
-    def test_unclear_speech_without_independent_correction_fails(self):
+    def test_unclear_speech_without_independent_correction_retains_asr(self):
         self.run_clip(unresolved=True)
 
     def test_unmatched_chinese_text_uses_bottom_fallback(self):
@@ -447,7 +526,7 @@ class PaddleOCR:
     def test_translation_with_chinese_characters_fails_without_publishing(self):
         self.run_clip(han_translation=True)
 
-    def test_no_ocr_frames_fails_without_publishing(self):
+    def test_no_ocr_frames_keeps_asr_and_publishes(self):
         self.run_clip(empty=True)
 
     def test_empty_ocr_boxes_do_not_certify_marked_original_as_safe(self):

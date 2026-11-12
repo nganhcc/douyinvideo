@@ -309,7 +309,10 @@ def ocr_manifest(segments, duration):
         add(float(timestamp), 'position')
     uncertain = []
     for segment in segments:
-        probabilities = [token.get('p') for token in segment.get('tokens', [])
+        tokens = segment.get('tokens')
+        if not isinstance(tokens, list) or any(not isinstance(token, dict) for token in tokens):
+            continue
+        probabilities = [token.get('p') for token in tokens
                          if isinstance(token.get('text'), str) and not token['text'].startswith('[_')
                          and isinstance(token.get('p'), (int, float)) and math.isfinite(token['p'])
                          and 0 <= token['p'] < .6]
@@ -329,18 +332,26 @@ def ocr_manifest(segments, duration):
             'samples': [{'time': t, 'purposes': purposes} for t, purposes in sorted(samples.items())]}
 
 
-def locate_subtitles(video, segments, duration, visual, temp):
-    # OCR is local and must be prepared before running the video command.
+def checked_ocr_subtitles(video, segments, duration, visual, temp):
+    if not os.environ.get('TTVIDEO_OCR_COMMAND'):
+        ocr_python = os.environ.get('TTVIDEO_OCR_PYTHON', str(ROOT / '.venv-ocr/bin/python'))
+        if not shutil.which(ocr_python):
+            raise RuntimeError('Thiếu môi trường OCR; chạy ./scripts/setup_ocr.sh')
+        ocr_models = Path(os.environ.get('TTVIDEO_OCR_MODELS', str(ROOT / '.models/paddleocr')))
+        required = ('inference.json', 'inference.pdiparams', 'inference.yml', 'config.json')
+        if not all((ocr_models / model_name / name).is_file() for model_name in ('PP-OCRv5_server_det', 'PP-OCRv5_server_rec') for name in required):
+            raise RuntimeError(f'Thiếu model PaddleOCR tại {ocr_models}; chạy ./scripts/setup_ocr.sh')
+    # The prepared local OCR runtime is optional; no model downloads here.
     command = os.environ.get('TTVIDEO_OCR_COMMAND')
     default_ocr_python = sys.executable if command else str(ROOT / '.venv-ocr' / 'bin' / 'python')
     ocr_python = os.environ.get('TTVIDEO_OCR_PYTHON', default_ocr_python)
     if not command and 'TTVIDEO_OCR_PYTHON' not in os.environ and not Path(default_ocr_python).is_file():
         raise RuntimeError('Thiếu môi trường OCR; chạy ./scripts/setup_ocr.sh')
     executable = [ocr_python, command] if command else [ocr_python, str(ROOT / 'subtitle_ocr.py')]
-    timeout = float(os.environ.get('TTVIDEO_OCR_TIMEOUT', str(min(172800, max(600, duration * 360)))))
+    manifest = ocr_manifest(segments, duration)
+    timeout = float(os.environ.get('TTVIDEO_OCR_TIMEOUT', str(min(172800, 60 + 30 * len(manifest['samples'])))))
     if not math.isfinite(timeout) or not 0 < timeout <= 172800:
         raise RuntimeError('TTVIDEO_OCR_TIMEOUT phải lớn hơn 0 và không quá 172800 giây')
-    manifest = ocr_manifest(segments, duration)
     manifest_path = temp / 'ocr-manifest.json'
     manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
     print(f"OCR requested samples={len(manifest['samples'])} extra={manifest['extra_samples']}/3", file=sys.stderr, flush=True)
@@ -378,6 +389,16 @@ def locate_subtitles(video, segments, duration, visual, temp):
     else:
         for frame in result_data:
             frames.append(frame)
+    for frame in frames:
+        if (not isinstance(frame, dict) or type(frame.get('time')) not in (int, float)
+                or not math.isfinite(frame['time']) or not 0 <= frame['time'] <= duration
+                or not isinstance(frame.get('boxes'), list)):
+            raise ValueError('Frame OCR không hợp lệ')
+        for item in frame['boxes']:
+            if (not isinstance(item, dict) or not isinstance(item.get('text'), str)
+                    or not isinstance(item.get('box'), list) or len(item['box']) != 4
+                    or not all(type(x) in (int, float) and math.isfinite(x) for x in item['box'])):
+                raise ValueError('Box OCR không hợp lệ')
     frames.finish()
     if not frames or (not any(frame.get('boxes') for frame in frames) and not all(frame.get('blank') is True or frame.get('detector_checked') is True for frame in frames)):
         raise RuntimeError('Không đủ bằng chứng OCR để xác định phụ đề gốc hoặc vùng chữ an toàn')
@@ -410,32 +431,54 @@ def locate_subtitles(video, segments, duration, visual, temp):
     return OCRMatches(db), frames
 
 
+def locate_subtitles(video, segments, duration, visual, temp):
+    # OCR is optional. Catch failures only at this boundary; cancellation and all
+    # mandatory pipeline stages keep their normal error behavior.
+    try:
+        regions, frames = checked_ocr_subtitles(video, segments, duration, visual, temp)
+        if not any(True for _ in regions):
+            print('OCR fallback: không có vùng phụ đề đủ căn cứ; giữ ASR/vị trí mặc định.', file=sys.stderr, flush=True)
+        return regions, frames
+    except (RuntimeError, OSError, ValueError, TypeError, KeyError, IndexError, sqlite3.Error) as exc:
+        print(f'OCR fallback: {exc}; giữ ASR/vị trí mặc định, không quét lại.', file=sys.stderr, flush=True)
+        # A failed parser may already have created/partly populated ocr.sqlite.
+        # A separate empty store prevents stale observations or table collisions.
+        frames = OCRFrames(':memory:')
+        frames.finish()
+        frames.db.execute('CREATE TABLE matches (time REAL, top INTEGER, text TEXT, matched INTEGER, outside INTEGER)')
+        return OCRMatches(frames.db), frames
+
+
 
 def reconcile_unclear_speech(fragments, frames, height, regions):
     # Only correct characters whose own ASR token has low probability. A repeated,
     # temporally aligned caption must agree everywhere else; OCR alone is not speech.
     for fragment in fragments:
-        tokens = [t for t in fragment.get('tokens', []) if isinstance(t.get('text'), str)
-                  and not re.fullmatch(r'\[_[^]]+\]', t['text']) and isinstance(t.get('p'), (int, float))]
+        raw_tokens = fragment.get('tokens')
+        if not isinstance(raw_tokens, list) or any(not isinstance(t, dict) for t in raw_tokens):
+            continue
+        tokens = [t for t in raw_tokens if isinstance(t.get('text'), str)
+                  and not re.fullmatch(r'\[_[^]]+\]', t['text']) and type(t.get('p')) in (int, float) and math.isfinite(t['p']) and 0 <= t['p'] <= 1]
         text = fragment['text'].strip()
         if not fragment.get('tokens'):
             continue
         if not tokens or ''.join(t['text'] for t in tokens).strip() != text:
             start, end = fragment['offsets']['from'] / 1000, fragment['offsets']['to'] / 1000
-            raise RuntimeError(f'Không đối chiếu được độ tin cậy lời thoại {start:.2f}–{end:.2f}s')
+            print(f'ASR fallback: độ tin cậy token không dùng được tại {start:.2f}–{end:.2f}s', file=sys.stderr)
+            continue
         confidence = [t['p'] for t in tokens for _ in t['text']]
         leading = len(''.join(t['text'] for t in tokens)) - len(''.join(t['text'] for t in tokens).lstrip())
         confidence = confidence[leading:leading + len(text)]
         uncertain = [i for i, p in enumerate(confidence) if p < .3 and '\u4e00' <= text[i] <= '\u9fff']
         start, end = fragment['offsets']['from'] / 1000, fragment['offsets']['to'] / 1000
-        # A confidently read caption can contradict even a moderately probable ASR
-        # token. This is a warning to stop, not permission to rewrite clear speech.
+        # Contradictory observations never justify rewriting clear speech.
         disagreements = {}
         for frame in frames.within(start, end):
             for item in frame['boxes']:
                 candidate = item['text'].strip()
                 if (not any(t == float(frame['time']) and abs(item['box'][1] - top) <= height * .04 for t, top, *_ in regions.within(float(frame['time']), float(frame['time'])))
-                        or not isinstance(item.get('confidence'), (int, float)) or item['confidence'] < .9):
+                        or type(item.get('confidence')) not in (int, float)
+                        or not math.isfinite(item['confidence']) or not .9 <= item['confidence'] <= 1):
                     continue
                 matcher = SequenceMatcher(None, text, candidate, autojunk=False)
                 if matcher.ratio() < .65:
@@ -445,7 +488,8 @@ def reconcile_unclear_speech(fragments, frames, height, regions):
                         or any(.3 <= confidence[i] < .7 for i in affected)):
                     disagreements.setdefault(candidate, set()).add(float(frame['time']))
         if any(len(times) >= 2 for times in disagreements.values()):
-            raise RuntimeError(f'Lời thoại và phụ đề gốc bất đồng tại {start:.2f}–{end:.2f}s, không đủ căn cứ chọn nội dung')
+            print(f'ASR fallback: lời thoại và OCR bất đồng tại {start:.2f}–{end:.2f}s', file=sys.stderr)
+            continue
         if not uncertain:
             continue
         candidates = {}
@@ -454,17 +498,18 @@ def reconcile_unclear_speech(fragments, frames, height, regions):
                 candidate = item['text'].strip()
                 x1, y1, x2, y2 = item['box']
                 if (not any(t == float(frame['time']) and abs(y1 - top) <= height * .04 for t, top, *_ in regions.within(float(frame['time']), float(frame['time']))) or len(candidate) != len(text)
-                        or not isinstance(item.get('confidence'), (int, float)) or item['confidence'] < .9):
+                        or type(item.get('confidence')) not in (int, float)
+                        or not math.isfinite(item['confidence']) or not .9 <= item['confidence'] <= 1):
                     continue
                 differences = [i for i, (a, b) in enumerate(zip(text, candidate)) if a != b]
                 if set(differences) <= set(uncertain) and len(differences) <= len(text) // 4:
                     candidates.setdefault((candidate, y1), set()).add(float(frame['time']))
-        supported = {candidate for (candidate, y), times in candidates.items()
-                     if len(times) >= 2 and any(
-                         not any(item['text'].strip() == candidate and abs(item['box'][1] - y) <= height * .04
-                                 for item in frame['boxes']) for frame in frames)}
-        if len(supported) != 1:
-            raise RuntimeError(f'Không đủ căn cứ cho lời thoại {start:.2f}–{end:.2f}s')
+        # Two distinct actual observations must agree. Unobserved timestamps
+        # carry no positive or negative evidence about a caption's existence.
+        supported = {candidate for (candidate, y), times in candidates.items() if len(times) >= 2}
+        if len(supported) != 1 or len({candidate for candidate, _ in candidates}) != 1:
+            print(f'ASR fallback: OCR chưa đủ căn cứ tại {start:.2f}–{end:.2f}s', file=sys.stderr)
+            continue
         fragment['text'] = supported.pop()
 
 
@@ -528,14 +573,6 @@ def process(video, output, model, temp):
     font = Path(os.environ.get('TTVIDEO_FONT', '/System/Library/Fonts/Supplemental/Arial Bold.ttf'))
     if not font.is_file():
         raise RuntimeError(f'Thiếu font phụ đề: {font}; đặt TTVIDEO_FONT tới font TrueType hỗ trợ tiếng Việt')
-    if not os.environ.get('TTVIDEO_OCR_COMMAND'):
-        ocr_python = os.environ.get('TTVIDEO_OCR_PYTHON', str(ROOT / '.venv-ocr/bin/python'))
-        if not shutil.which(ocr_python):
-            raise RuntimeError('Thiếu môi trường OCR; chạy ./scripts/setup_ocr.sh')
-        ocr_models = Path(os.environ.get('TTVIDEO_OCR_MODELS', str(ROOT / '.models/paddleocr')))
-        required = ('inference.json', 'inference.pdiparams', 'inference.yml', 'config.json')
-        if not all((ocr_models / model_name / name).is_file() for model_name in ('PP-OCRv5_server_det', 'PP-OCRv5_server_rec') for name in required):
-            raise RuntimeError(f'Thiếu model PaddleOCR tại {ocr_models}; chạy ./scripts/setup_ocr.sh')
     # Load the pinned voice offline in an isolated process before expensive ASR.
     os.environ['HF_HUB_OFFLINE'] = '1'
     os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'

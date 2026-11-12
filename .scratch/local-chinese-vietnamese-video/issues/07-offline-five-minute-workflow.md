@@ -7,10 +7,10 @@
 **Status:** ready-for-agent
 
 - [ ] Có hướng dẫn chuẩn bị môi trường, tải model và chạy bằng một lệnh từ file video local; ghi phiên bản, revision model và các thông số thực tế dùng để tái tạo kết quả, bao gồm cấu hình Mai Anh đã được chọn.
-- [ ] Kiểm tra đủ model/tokenizer/codec/giọng và các công cụ media trước khi chạy offline; nếu thiếu thành phần, hướng dẫn chuẩn bị rõ ràng, không âm thầm fallback sang API ngoài hoặc đổi model/giọng.
+- [ ] Kiểm tra đủ model ASR/Qwen/TTS, tokenizer/codec/giọng và các công cụ media trước khi chạy offline; nếu thiếu thành phần, hướng dẫn chuẩn bị rõ ràng, không âm thầm fallback sang API ngoài hoặc đổi model/giọng.
 - [ ] Toàn bộ luồng thành công khi chặn kết nối ra mạng ngoài, vẫn cho phép dịch vụ trên localhost. Xác minh bằng điều kiện mạng thực, không chỉ đặt một biến offline của SDK.
 - [ ] Kiểm chứng ít nhất clip ≤ 60 giây và video khoảng 300 giây có nhiều đoạn lời; đầu/giữa/cuối đều có nội dung đủ, phụ đề theo giọng Việt, không lệch đồng bộ tích lũy, không chồng câu hoặc kéo dài nhịp hình.
-- [ ] Duy trì Mai Anh gần nhịp mặc định 1,6×, phụ đề vàng đậm viết hoa trong khung và ngay trên phụ đề gốc khi có; giữ lời thoại gốc nhỏ bên dưới cùng nhạc/hiệu ứng khi phù hợp như các lát cắt trước.
+- [ ] Duy trì Mai Anh gần nhịp mặc định 1,6×, phụ đề vàng đậm viết hoa trong khung và theo vị trí ước lượng đã chọn khi có; giữ lời thoại gốc nhỏ bên dưới cùng nhạc/hiệu ứng khi phù hợp như các lát cắt trước.
 - [ ] Chạy được trên M2 Pro 32 GB với quản lý tài nguyên phù hợp; ghi thời gian xử lý và bộ nhớ quan sát được. Không suy ra SLA, khả năng thời gian thực hoặc chất lượng từ thông số benchmark trên GPU khác.
 - [ ] Tái kiểm chứng các kiểu framing và đầu vào đã hỗ trợ; ghi rõ container/codec thực sự đã thử. Không quảng cáo hỗ trợ mọi định dạng hoặc thời lượng không giới hạn.
 - [ ] Model và giọng phát hành được kiểm tra đúng giấy phép của revision đã chọn; không thêm yêu cầu API trả phí, giao diện, tải URL, xử lý hàng loạt hoặc huấn luyện model riêng.
@@ -27,3 +27,8 @@
 
 - Tối ưu OCR 2026-11-12: CLI chuyển tiếp stderr khi worker đang chạy, giữ stdout JSON, giới hạn đuôi lỗi 64 KiB và dừng cả nhóm subprocess khi Ctrl-C/timeout. Thêm profile detector/recognizer/decode/write và cache CTC theo tensor đã chuẩn hóa/padding, khóa SHA-256 + shape/dtype; chỉ bật trên runtime pinned và có thể tắt bằng TTVIDEO_OCR_TENSOR_CACHE=0. Ba cặp mẫu thật liên tiếp ở đầu/25s/48s giống JSONL chính xác; thời gian 29,49→27,94s,24,09→16,73s,26,68→22,74s (1,06–1,44×), chưa đạt 5×. Dữ liệu và giới hạn ở ../ocr-optimization-evidence.json; detector vẫn chạy toàn ảnh trên mọi frame khác byte. Thử CPU không cho thấy lợi ích, giữ mặc định. Chưa có ground truth đọc thủ công để cho phép cache gần đúng/ROI/lấy mẫu thưa; chưa chạy trọn video thực 49,805s/300s sau thay đổi, chưa nghiệm thu nghe/đọc nên ticket vẫn mở.
 - Kiểm chứng sau tối ưu: `.venv-voice/bin/python -m unittest discover -s tests` chạy 52 test, 5 skip (cần fixture/model thật); ba test CLI mới kiểm tra tiến độ trước khi worker thoát, Ctrl-C và timeout dừng cả worker/con cháu. `py_compile` và `git diff --check` qua. Các mẫu model thật đo riêng phía trên không thay thế nghiệm thu toàn luồng.
+
+
+### 2026-11-12 — cập nhật chính sách, chưa đóng nghiệm thu
+
+[Thiết kế đã chốt](../approximate-subtitle-placement.md) và [kế hoạch OCR thưa](../../sparse-subtitle-ocr/spec.md) thay điều kiện cũ: không bảo đảm tránh mọi chữ mỗi frame; vị trí giữ suốt câu từ mốc nguồn hợp lệ trước đó, fallback gần đáy/mốc cũ. Nội dung OCR thiếu/bất đồng/confidence không dùng được giữ ASR. Thiếu OCR runtime/model, worker lỗi/timeout hoặc kết quả sai/rỗng/không đọc được ghi log và fallback; không retry OCR/dense scan. Chỉ sửa ký tự chưa rõ khi ít nhất hai timestamp thực đồng ý và đủ confidence, không coi vùng thời gian chưa quan sát là vắng phụ đề. ASR/Qwen/TTS/input/encode vẫn là lỗi thật, Ctrl+C vẫn hủy. Timeout OCR hữu hạn theo số mẫu, giữ override hợp lệ. Các ghi chép dừng do OCR bên trên là bằng chứng lịch sử trước quyết định này. Giữ Qwen3:8b, Mai Anh 1,6×; chưa nghiệm thu chất lượng/model thật/workload 300 giây và không đánh dấu tiêu chí gốc hoàn tất.

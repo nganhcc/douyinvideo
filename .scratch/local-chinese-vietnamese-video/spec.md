@@ -84,7 +84,7 @@ Phụ đề Việt màu vàng, đậm, viết hoa, tối đa hai dòng, hiển t
 ### Nội dung và thời gian
 
 - Lời thoại gốc là nguồn quyết định nội dung. Phụ đề gốc hỗ trợ đối chiếu khi nghe không rõ; nếu hai nguồn khác nhau, ưu tiên lời nói có thể nhận dạng đáng tin cậy.
-- Phân biệt phụ đề gốc với chữ trong cảnh theo vùng, sự thay đổi theo thời gian và tương quan với lời thoại. Không mặc định mọi chữ Trung, hoặc mọi chữ ở đáy khung, đều là phụ đề gốc.
+- Phân biệt phụ đề gốc với chữ trong cảnh theo vùng và tương quan với lời thoại ở các timestamp thực được lấy mẫu. Không mặc định mọi chữ Trung, hoặc mọi chữ ở đáy khung, đều là phụ đề gốc.
 - Dịch theo cụm có ngữ cảnh để giữ nghĩa, sắc thái, tên riêng và cách xưng hô. Không tự thêm giải thích hoặc lời bình; được đổi cách diễn đạt cho gọn, không bỏ thông tin quan trọng để ép vừa thời gian.
 - Giữ liên kết giữa các đoạn lời thoại gốc, bản dịch, giọng đọc Việt và các lượt phụ đề Việt bằng định danh và timestamp; một câu có thể tách thành nhiều lượt phụ đề, nhưng vẫn truy được nguồn.
 - Một giọng Mai Anh dùng xuyên suốt, kể cả video nhiều người nói. Không cần diarization để đổi giọng hoặc clone giọng người trong video.
@@ -92,13 +92,13 @@ Phụ đề Việt màu vàng, đậm, viết hoa, tối đa hai dòng, hiển t
 - Giữ nhịp đọc nhanh, rõ và tương đối đều. Chỉ điều chỉnh nhẹ quanh mức mặc định; không đổi chất giọng hoặc tăng tốc đột biến chỉ để vượt qua kiểm tra thời lượng.
 - Tận dụng cách dịch gọn và khoảng nghỉ để căn lời; lấy thời lượng âm thanh được tạo thực tế làm căn cứ, không chỉ ước lượng theo độ dài văn bản.
 - Giọng đọc Việt bắt đầu trễ nhẹ so với đoạn lời thoại gốc khi phù hợp; độ trễ linh hoạt để giữ tự nhiên và tránh dồn lời. Các đoạn giọng đọc Việt phải nối tiếp, không nói chồng nhau.
-- Tự thử lại khi có lỗi có thể phục hồi hoặc đoạn quan trọng chưa đủ tin cậy. Nếu vẫn không thể nhận dạng/căn lời đạt yêu cầu, dừng đầu ra cuối và báo lỗi. Confidence của model là một tín hiệu hỗ trợ, không phải bằng chứng tuyệt đối rằng nội dung đúng.
+- Các công đoạn bắt buộc thử lại lỗi phục hồi được có giới hạn; không có ASR dùng được hoặc không căn lời được vẫn báo lỗi. OCR không đủ căn cứ/bất đồng/thiếu confidence giữ ASR và tiếp tục, không tự tăng ngân sách. Confidence của model là một tín hiệu hỗ trợ, không phải bằng chứng tuyệt đối rằng nội dung đúng.
 
 ### Trình bày phụ đề và âm thanh
 
 - Phụ đề Việt hiển thị theo giọng đọc Việt, không khóa vào thời điểm xuất hiện phụ đề gốc. Chấp nhận lệch nhẹ nội dung giữa hai ngôn ngữ do độ trễ giọng đọc Việt.
 - Dùng chữ vàng, đậm, viết hoa, có hỗ trợ đầy đủ dấu tiếng Việt. Cỡ chữ vừa phải theo kích thước khung hình và giữ ổn định trong video; tối đa hai dòng mỗi lượt.
-- Đặt phụ đề Việt ngay phía trên vùng phụ đề gốc, có khoảng hở để không che chữ. Nếu phụ đề gốc đổi vùng theo đoạn, cập nhật vị trí theo đoạn, tránh rung/nhảy theo từng frame hoặc câu.
+- Dùng vị trí ước lượng từ mẫu hợp lệ gần nhất không muộn hơn đầu đoạn nguồn; giữ vị trí cho toàn câu Việt. Hai mẫu đầu lời thoại và mỗi 30 giây cập nhật mốc; tối đa ba mẫu nội dung bổ sung toàn video, tái dùng mẫu cũ trước. Chấp nhận che chữ gốc/chữ cảnh giữa các mẫu. Mẫu chưa đáng tin giữ mốc cũ; chưa có mốc hoặc vùng quá cao thì dùng gần đáy trong lề an toàn. Không kiểm tra va chạm bắt buộc với mọi box ở mọi frame.
 - Không có phụ đề gốc thì đặt phụ đề Việt gần đáy với lề an toàn. Phải kiểm tra kích thước chữ sau khi xuống dòng, kể cả viền/đổ bóng nếu có, để toàn bộ chữ nằm trong khung hình.
 - Chia câu dài thành các lượt hiện nối tiếp, không làm font thay đổi liên tục. Các khoảng hiển thị của phụ đề Việt không giao nhau; thời điểm kết thúc một lượt có thể bằng thời điểm bắt đầu lượt sau.
 - Giọng đọc Việt là giọng chính, lời thoại gốc được giữ nhỏ bên dưới. Giữ nhạc/hiệu ứng khi có thể. Khi các thành phần đã trộn chung, chưa cam kết tách riêng và giữ nhạc nguyên vẹn; không bắt buộc thêm model tách nguồn vào bản đầu.
@@ -124,10 +124,10 @@ Phụ đề Việt màu vàng, đậm, viết hoa, tối đa hai dòng, hiển t
 1. **Luồng chính ≤ 60 giây:** file có lời thoại gốc rõ và phụ đề gốc gần đáy → một MP4 phát được, có Mai Anh và phụ đề Việt đúng nội dung, đúng phong cách.
 2. **Video khoảng năm phút:** không mất đoạn, dồn lời hoặc lệch đồng bộ tích lũy; xử lý được trên máy mục tiêu. Ghi thời gian/bộ nhớ để đánh giá, không tự đặt SLA chưa được thỏa thuận.
 3. **Khung hình:** kiểm chứng ít nhất video dọc và ngang; dùng thêm mẫu vuông cho mục tiêu giữ framing. Kiểm tra lề và kích thước phụ đề trên từng tỷ lệ.
-4. **Chọn đúng nguồn:** mẫu có chữ Trung trên biển hiệu, trang web hoặc sơ đồ → chữ trong cảnh vẫn nguyên, nội dung chỉ xuất hiện dưới dạng chữ trong cảnh không bị đưa vào giọng đọc/phụ đề Việt.
+4. **Chọn đúng nguồn:** mẫu có chữ Trung trên biển hiệu, trang web hoặc sơ đồ → nội dung chỉ xuất hiện dưới dạng chữ trong cảnh không bị đưa vào giọng đọc/phụ đề Việt.
 5. **Lời nói khác phụ đề:** mẫu có phụ đề gốc tóm tắt hoặc khác lời nói → bản Việt ưu tiên lời thoại gốc nghe rõ. Mẫu nghe không rõ có phụ đề đáng dùng → đối chiếu hỗ trợ mà không tự bịa nội dung.
 6. **Không có phụ đề gốc:** vẫn nhận dạng/dịch lời thoại và đặt phụ đề Việt gần đáy trong lề an toàn.
-7. **Phụ đề gốc thay đổi:** mẫu có phụ đề gốc một/hai dòng hoặc đổi vùng theo đoạn → phụ đề Việt không che phụ đề gốc và vị trí không rung theo từng frame.
+7. **Phụ đề gốc thay đổi:** mẫu có phụ đề gốc một/hai dòng hoặc đổi vùng theo đoạn → vị trí ước lượng ổn định suốt câu, câu kế tiếp dùng mốc cập nhật hợp lệ; chấp nhận che chữ gốc giữa các mẫu.
 8. **Chữ dài và chuyển câu:** câu Việt dài được tách thành các lượt tối đa hai dòng, cùng cỡ chữ; kiểm tra tại frame trước/trong/sau mỗi chuyển tiếp để xác nhận không hiện đồng thời hai lượt hoặc tràn khung.
 9. **Nội dung dịch:** đối chiếu với bản chuẩn của đoạn có tên riêng, số liệu, thành ngữ và nhiều người nói; bảo toàn ý quan trọng, nhất quán xưng hô và không thêm lời bình. Không chỉ chấm bằng chuỗi dịch trùng tuyệt đối.
 10. **Nhịp và giọng:** so với mẫu Mai Anh 1,6× đã được chọn; nghe kiểm tra độ rõ, dấu, âm cuối và mức đều giữa các câu. Bản TTS chỉ chứa thông tin cần đọc, không có tiếng đọc thừa/lặp bị bỏ qua.
@@ -136,7 +136,7 @@ Phụ đề Việt màu vàng, đậm, viết hoa, tối đa hai dòng, hiển t
 13. **Offline:** sau khi chuẩn bị đủ model, chạy bằng lệnh khi chặn mạng; toàn luồng thành công và không phụ thuộc inference cloud. Chỉ đặt biến offline cho một SDK chưa đủ chứng minh điều này.
 14. **Đầu vào lỗi:** file hỏng, định dạng không giải mã được hoặc thiếu lời thoại có thể dùng → thông báo nguyên nhân phù hợp, không bịa giọng đọc hoặc công bố video đạt yêu cầu.
 15. **Lỗi phục hồi được:** một lần xử lý thất bại tạm thời → tự thử lại có giới hạn và hoàn tất nếu lần sau đạt. Không chờ vô hạn.
-16. **Lỗi còn lại:** đoạn quan trọng vẫn không rõ, model cần thiết bị thiếu hoặc câu Việt vẫn không căn vừa → trạng thái lỗi, chỉ ra đoạn/công đoạn khi biết, không có đầu ra bị báo nhầm là thành công.
+16. **Lỗi còn lại:** ASR không có lời thoại dùng được, model ASR/Qwen/TTS bị thiếu hoặc câu Việt vẫn không căn vừa → trạng thái lỗi, chỉ ra đoạn/công đoạn khi biết, không có đầu ra bị báo nhầm là thành công.
 
 ## Out of Scope
 
@@ -160,3 +160,8 @@ Phụ đề Việt màu vàng, đậm, viết hoa, tối đa hai dòng, hiển t
 - Tài liệu model chính chủ đã dùng trong nghiên cứu: [whisper.cpp](https://github.com/ggml-org/whisper.cpp), [Qwen3 qua Ollama](https://ollama.com/library/qwen3:8b), [VieNeu-TTS v3 Turbo](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo), [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), [FFmpeg filters](https://ffmpeg.org/ffmpeg-filters.html). Phải kiểm tra đúng revision/giấy phép của model thực sự chọn khi đóng gói.
 - Đặc tả này đã được tổng hợp từ cuộc thảo luận và bằng chứng thử giọng; chưa triển khai toàn bộ tính năng.
 - Đặc tả được đăng vào tracker Local Markdown của dự án; trạng thái `ready-for-agent`. Cấu hình tracker và nhãn nằm trong các tài liệu agent của dự án.
+
+
+### Chính sách OCR thưa đã chốt 2026-11-12
+
+Thiết kế [vị trí ước lượng](approximate-subtitle-placement.md) thay thế các điều kiện cũ yêu cầu không che chữ mọi frame hoặc dừng khi thiếu/bất đồng OCR. Chỉ sửa ký tự ASR chưa chắc chắn khi ít nhất hai mẫu thực đồng ý và đủ confidence; không lấy chữ trong cảnh làm lời thoại, không coi timestamp chưa quan sát là bằng chứng vắng phụ đề. OCR tùy chọn: thiếu môi trường/model, worker lỗi/timeout, dữ liệu sai/rỗng/không đọc được dùng ASR và vị trí mặc định/cũ, có log nguyên nhân và không quét dày/thử lại. Timeout theo số mẫu hữu hạn; Ctrl+C vẫn hủy. Qwen3:8b và Mai Anh 1,6× giữ nguyên. Ticket03–07 gốc vẫn mở cho các tiêu chí nghiệm thu chưa đạt; số đo cũ là lịch sử.

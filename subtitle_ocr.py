@@ -150,7 +150,7 @@ def main():
     for sample in samples:
         timestamp, purposes = sample.get('time'), sample.get('purposes')
         if (type(timestamp) not in (int, float) or not math.isfinite(timestamp)
-                or not previous_request < timestamp <= duration or not isinstance(purposes, list)
+                or not 0 <= timestamp <= duration or not previous_request < timestamp or not isinstance(purposes, list)
                 or not purposes or len(set(purposes)) != len(purposes)
                 or any(p not in ('position', 'content') for p in purposes)):
             raise RuntimeError('Timestamp/mục đích mẫu OCR không hợp lệ')

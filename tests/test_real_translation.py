@@ -37,11 +37,10 @@ class RealOcrFixtureTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(exists)
 
-    def test_one_frame_original_subtitle_fails_safely(self):
+    def test_one_frame_original_subtitle_uses_estimated_layout(self):
         result, exists = self.run_video('short-original-subtitle.mp4')
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertFalse(exists)
-        self.assertIn('phụ đề gốc', result.stderr.lower())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(exists)
 
     def test_original_subtitle_and_scene_text(self):
         result, exists = self.run_video('long-original-subtitle.mp4')

@@ -30,14 +30,14 @@ Quyết định sản phẩm nằm tại [thiết kế đã chốt](../local-chi
 - Giữ model PaddleOCR hiện có, nạp một lần. Có thể giải mã tuần tự để giữ pixel/timestamp; chỉ gọi detector/recognizer ở frame đã chọn. Đo chi phí giải mã trước khi thêm tối ưu seek.
 - Worker trả dữ liệu chỉ cho frame thực sự OCR, kèm phạm vi lấy mẫu và thống kê; không nhân kết quả ra thành bằng chứng quan sát từng frame.
 - Giữ stdout dữ liệu tách với stderr tiến độ. Hiển thị số mẫu hoàn tất/tổng mẫu, thời gian OCR và số mẫu bổ sung. Giữ timeout hữu hạn và cơ chế Ctrl+C dừng cả nhóm tiến trình.
-- Kiểm tra manifest, số lượng, timestamp và lỗi worker. Mẫu không sử dụng được không được làm tăng vòng tìm kiếm; dùng fallback theo vai trò OCR.
+- Kiểm tra manifest, số lượng, timestamp và lỗi worker. Timeout mặc định `min(172800, 60 + 30 × số mẫu yêu cầu)` giây, giữ override `TTVIDEO_OCR_TIMEOUT` hữu hạn trong `(0,172800]`. Mẫu không sử dụng được không được làm tăng vòng tìm kiếm; thiếu runtime/model OCR, worker lỗi/timeout, JSON sai/rỗng/không đọc được đều ghi log và fallback. Ctrl+C vẫn hủy và dừng nhóm tiến trình.
 
 ### 3. Tách vị trí ước lượng khỏi bằng chứng nội dung
 
 - Thay việc yêu cầu OCR khớp lặp trên nhiều frame bằng đánh giá ứng viên từ mẫu hiện có: chữ Trung, vùng ảnh và tương quan với lời thoại. Không thấy ứng viên đủ căn cứ thì fallback, không coi mọi chữ đáy là phụ đề.
 - Lưu các mốc vị trí theo thời gian nguồn. Câu Việt chọn vị trí hợp lệ gần nhất không muộn hơn đoạn nguồn tương ứng; trước mốc đầu tiên dùng mặc định. Giữ vị trí đó cho toàn câu Việt.
 - Bỏ kiểm tra va chạm bắt buộc với mọi box ở mọi khoảng cue; vẫn kiểm tra kích thước chữ đã render và lề khung. Vùng nguồn quá cao không đủ chỗ đặt chữ thì dùng mặc định thay vì lỗi định vị.
-- Đối chiếu lời thoại sử dụng mẫu có timestamp thực; thiếu mẫu không được coi là phụ đề không tồn tại. Giữ quy tắc chỉ sửa khi đủ bằng chứng; thay các lỗi thiếu bằng chứng/bất đồng OCR bằng fallback ASR đã được chọn.
+- Đối chiếu lời thoại sử dụng mọi mẫu có timestamp thực, kể cả mẫu định vị; thiếu mẫu không được coi là phụ đề không tồn tại. Chỉ sửa ký tự ASR có confidence token hữu hạn dưới0,3 khi ít nhất hai timestamp OCR thực đồng ý, confidence OCR trong[0,9;1], vùng khớp lời thoại và các ký tự còn lại đồng ý. Không cần quan sát vắng phụ đề ở frame khác. Thiếu dữ liệu/token hợp lệ, OCR bất đồng hoặc chỉ một mẫu thì giữ ASR. Không sửa theo chữ trong cảnh.
 - Chỉ hạ các lỗi thuộc OCR/đối chiếu sang fallback, không bọc toàn pipeline bằng catch-all rồi thông báo thành công.
 
 ## Thứ tự ticket

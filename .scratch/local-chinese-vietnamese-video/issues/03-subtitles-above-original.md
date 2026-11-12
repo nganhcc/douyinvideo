@@ -7,14 +7,14 @@
 **Status:** ready-for-agent
 
 - [ ] Demo bằng clip ngắn một câu có phụ đề Trung cố định và chữ Trung khác trên biển hiệu, trang web hoặc sơ đồ; không yêu cầu ticket 02 hoàn tất mới có thể chạy demo này.
-- [ ] Định vị vùng phụ đề gốc và đặt phụ đề Việt ngay phía trên với khoảng hở đủ để không che chữ. PaddleOCR là ứng viên thử đầu tiên cho nhận dạng/định vị; ghi cấu hình và bằng chứng đã kiểm chứng thay vì mặc định model đã đạt.
+- [ ] Ước lượng vùng phụ đề gốc bằng lịch mẫu thưa và đặt chữ phía trên khi đủ chỗ; chấp nhận che chữ giữa các mẫu. PaddleOCR là ứng viên thử đầu tiên cho nhận dạng/định vị; ghi cấu hình và bằng chứng đã kiểm chứng thay vì mặc định model đã đạt.
 - [ ] Dùng sự xuất hiện theo thời gian và tương quan với lời thoại để phân biệt phụ đề gốc với chữ trong cảnh; không coi mọi chữ ở đáy khung là phụ đề gốc.
 - [ ] Lời thoại gốc vẫn quyết định nội dung dịch. Chữ Trung chỉ xuất hiện trong cảnh không được đưa thêm vào giọng đọc Việt hoặc phụ đề Việt.
-- [ ] Không xóa, che hoặc thay phụ đề gốc và chữ trong cảnh; giữ nguyên nhịp hình và framing khi ghép bản Việt.
+- [ ] Không xóa hoặc thay chữ gốc; chấp nhận phụ đề Việt che chữ gốc/chữ trong cảnh giữa các mẫu. Giữ nguyên nhịp hình và framing khi ghép bản Việt.
 - [ ] Phụ đề Việt giữ phong cách vàng, đậm, viết hoa và hiển thị theo giọng đọc Việt. Có thể lệch nhẹ nội dung so với phụ đề gốc do giọng đọc Việt vào trễ.
 - [ ] Trường hợp không có phụ đề gốc tiếp tục dùng vị trí gần đáy như ticket 01; không phụ thuộc việc đọc được một vùng chữ bất kỳ mới xử lý được lời thoại.
 - [ ] Kiểm chứng bằng chính lệnh trên mẫu có vùng phụ đề gốc và vùng chữ trong cảnh được đánh dấu chuẩn: xem frame có chữ Việt, đối chiếu bản dịch và nghe để xác nhận không đọc nội dung phụ thêm.
-- [ ] Nếu không thể xác định vùng đặt chữ an toàn trên mẫu cần hỗ trợ, báo rõ thất bại thay vì xuất video che phụ đề gốc như một kết quả đạt yêu cầu. Tự thử lại được hoàn thiện ở ticket 06.
+- [ ] Không đủ căn cứ định vị thì dùng vị trí gần đáy hoặc mốc hợp lệ cũ; vẫn kiểm tra chữ Việt nằm trong lề khung. Tự thử lại được hoàn thiện ở ticket 06.
 
 
 ## Comments
@@ -79,3 +79,8 @@ Setup đã chạy thành công và chạy lại từ worktree, `pip check` khôn
 Chạy CLI trên `/tmp/ttvideo-labelled-v2/long-original-subtitle.mp4` với môi trường OCR/model và cache giọng của workspace chính. Đầu ra `/tmp/ttvideo-03-final.mp4` có 60 frame, 640×480 và dài 6,000 giây như đầu vào. Frame giây 1 (`/tmp/ttvideo-03-final.png`) cho thấy chữ Việt vàng, đậm, viết hoa phía trên và có khoảng hở với dòng gốc; `场景文字` vẫn thấy ở phía trên. Transcript nguồn là `95分钟电影级别的提示词`, đầu ra CLI là `95 phút gợi ý cấp độ điện ảnh`, không thêm nội dung chữ cảnh. Đây là cách diễn đạt còn gượng, chỉ phản ánh một câu mẫu, không chứng minh chất lượng dịch tổng quát.
 
 Giải mã âm thanh đầu ra và chạy Whisper với ngôn ngữ Việt cho kết quả `95 phút gợi ý cấp độ điện ảnh`, khớp phụ đề và không có nội dung chữ cảnh. Đây là kiểm tra máy, **không thay thế nghe** để đánh giá phát âm, độ rõ hoặc đồng bộ cảm nhận. Vì chưa nghe kiểm chứng như tiêu chí yêu cầu, chưa đánh dấu ticket hoàn tất. Các giới hạn detector và thời gian xử lý đã ghi ở trên vẫn áp dụng. Bộ test mặc định chạy lại: 16 test qua, 4 test model thật skip; lần chạy model thật này chạy CLI trực tiếp.
+
+
+### 2026-11-12 — cập nhật chính sách, chưa đóng nghiệm thu
+
+[Thiết kế đã chốt](../approximate-subtitle-placement.md) và [kế hoạch OCR thưa](../../sparse-subtitle-ocr/spec.md) thay điều kiện cũ: không bảo đảm tránh mọi chữ mỗi frame; vị trí giữ suốt câu từ mốc nguồn hợp lệ trước đó, fallback gần đáy/mốc cũ. Nội dung OCR thiếu/bất đồng/confidence không dùng được giữ ASR. Thiếu OCR runtime/model, worker lỗi/timeout hoặc kết quả sai/rỗng/không đọc được ghi log và fallback; không retry OCR/dense scan. Chỉ sửa ký tự chưa rõ khi ít nhất hai timestamp thực đồng ý và đủ confidence, không coi vùng thời gian chưa quan sát là vắng phụ đề. ASR/Qwen/TTS/input/encode vẫn là lỗi thật, Ctrl+C vẫn hủy. Timeout OCR hữu hạn theo số mẫu, giữ override hợp lệ. Các ghi chép dừng do OCR bên trên là bằng chứng lịch sử trước quyết định này. Giữ Qwen3:8b, Mai Anh 1,6×; chưa nghiệm thu chất lượng/model thật/workload 300 giây và không đánh dấu tiêu chí gốc hoàn tất.

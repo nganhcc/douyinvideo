@@ -197,25 +197,7 @@ class CommandTests(unittest.TestCase):
             self.assertFalse(marker.exists())
             self.assertFalse(output.exists())
 
-    def test_missing_ocr_models_are_reported_before_inference(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
-            model.touch()
-            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine', '-t', '1', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
-            marker = root / 'whisper-was-run'
-            whisper = root / 'whisper-cli'
-            whisper.write_text("#!/bin/sh\ntouch " + str(marker) + "\nexit 1\n")
-            whisper.chmod(0o755)
-            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OCR_PYTHON=sys.executable, TTVIDEO_OCR_MODELS=str(root / 'missing'))
-            env.pop('TTVIDEO_OCR_COMMAND', None)
-            result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True, timeout=10)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn('model PaddleOCR', result.stderr)
-            self.assertFalse(marker.exists())
-            self.assertFalse(output.exists())
-
-    def test_ocr_can_have_a_separate_longer_bounded_timeout(self):
+    def test_ocr_longer_bounded_timeout_falls_back_without_masking_tts_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
