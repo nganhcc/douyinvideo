@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SubtitleCommandTests(unittest.TestCase):
-    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False):
+    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False, moving=False, size=None):
         try:
             import PIL  # noqa
             import numpy  # noqa
@@ -27,7 +27,11 @@ class SubtitleCommandTests(unittest.TestCase):
             model.touch()
             # White rectangle marks the original subtitle; blue marks unrelated scene text.
             background = 'testsrc2=size=320x240:rate=10' if complex_clear else 'color=black:size=320x240:rate=10'
-            filter_graph = 'null' if complex_clear else "drawbox=x=60:y=190:w=200:h=15:color=white:t=fill:enable='between(t,0.5,2.5)',drawbox=x=20:y=60:w=90:h=15:color=blue:t=fill"
+            if size:
+                background = f'color=black:size={size[0]}x{size[1]}:rate=10'
+            filter_graph = 'null' if complex_clear or size else "drawbox=x=60:y=190:w=200:h=15:color=white:t=fill:enable='between(t,0.5,2.5)',drawbox=x=20:y=60:w=90:h=15:color=blue:t=fill"
+            if moving:
+                filter_graph = "drawbox=x=60:y=190:w=200:h=12:color=white:t=fill:enable='between(t,0.5,2.5)',drawbox=x=60:y=205:w=200:h=12:color=white:t=fill:enable='between(t,0.5,2.5)',drawbox=x=60:y=150:w=200:h=12:color=white:t=fill:enable='between(t,3,4.5)',drawbox=x=60:y=165:w=200:h=12:color=white:t=fill:enable='between(t,3,4.5)'"
             subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', background, '-f', 'lavfi', '-i', 'anullsrc=r=22050:cl=mono', '-vf', filter_graph, '-t', '5', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
             fake_bin = root / 'bin'
             fake_bin.mkdir()
@@ -56,10 +60,15 @@ class SubtitleCommandTests(unittest.TestCase):
                 ocr.write_text("import json; print(json.dumps([{'time':t/10,'detector_checked':True,'boxes':[]} for t in range(50)]))")
             if unknown:
                 ocr.write_text("import json; print(json.dumps([{'time': t, 'detector_checked': True, 'unrecognized': t == 1, 'boxes': []} for t in (0,1,2)]))")
+            if size:
+                ocr.write_text("import json; print(json.dumps([{'time':t/10,'detector_checked':True,'boxes':[]} for t in range(50)]))")
+            if moving:
+                whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'你好世界。','offsets':{'from':500,'to':1500}},{'text':'再见朋友。','offsets':{'from':3000,'to':4000}}]}))\n")
+                ocr.write_text("import json; print(json.dumps([{'time':t,'boxes':([{'text':'你好世界','box':[60,190,260,202]},{'text':'你好世界','box':[60,205,260,217]}] if t in (1,2) else [{'text':'再见朋友','box':[60,150,260,162]},{'text':'再见朋友','box':[60,165,260,177]}] if t in (3,4) else [])} for t in range(5)]))")
             class Handler(BaseHTTPRequestHandler):
                 def do_POST(self):
                     self.rfile.read(int(self.headers['Content-Length']))
-                    self.send_response(200); self.end_headers(); self.wfile.write(json.dumps({"message":{"content":json.dumps([{"id":1,"translation":"Xin 你好" if han_translation else "Xin chao"}])}}).encode())
+                    self.send_response(200); self.end_headers(); self.wfile.write(json.dumps({"message":{"content":json.dumps([{"id":1,"translation":"Xin 你好" if han_translation else "Xin chao"}] + ([{"id":2,"translation":"Tam biet"}] if moving else []))}}).encode())
                 def log_message(self, *args): pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -76,6 +85,35 @@ class SubtitleCommandTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             if complex_clear:
                 return
+            if size:
+                from PIL import Image
+                frame = root / 'size.png'
+                subprocess.run(['ffmpeg', '-v', 'error', '-ss', '1.0', '-i', str(output), '-frames:v', '1', str(frame)], check=True)
+                image = Image.open(frame).convert('RGB')
+                self.assertEqual(image.size, size)
+                yellow = [(x, y) for y in range(size[1]) for x in range(size[0])
+                          if (lambda p: p[0] > 170 and p[1] > 140 and p[2] < 100)(image.getpixel((x, y)))]
+                self.assertTrue(yellow)
+                self.assertGreaterEqual(min(x for x, _ in yellow), size[0] * .06)
+                self.assertLess(max(x for x, _ in yellow), size[0] * .94)
+                self.assertGreaterEqual(min(y for _, y in yellow), size[1] * .02)
+                self.assertLess(max(y for _, y in yellow), size[1] * .91)
+                return
+            if moving:
+                from PIL import Image
+                positions = []
+                for n, timestamp in enumerate((1.0, 3.5)):
+                    frame = root / f'moving-{n}.png'
+                    subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(timestamp), '-i', str(output), '-frames:v', '1', str(frame)], check=True)
+                    image = Image.open(frame).convert('RGB')
+                    yellow = [(x, y) for y in range(240) for x in range(320)
+                              if (lambda p: p[0] > 170 and p[1] > 140 and p[2] < 100)(image.getpixel((x, y)))]
+                    self.assertTrue(yellow)
+                    positions.append(max(y for _, y in yellow))
+                self.assertLess(positions[0], 190)
+                self.assertLess(positions[1], 150)
+                self.assertLess(positions[1], positions[0] - 20)
+                return
             frame = root / 'frame.png'
             subprocess.run(['ffmpeg', '-v', 'error', '-ss', '1.2', '-i', str(output), '-frames:v', '1', str(frame)], check=True)
             from PIL import Image
@@ -85,6 +123,14 @@ class SubtitleCommandTests(unittest.TestCase):
             self.assertLess(max(y for _, y in yellow), 190)
             self.assertGreater(image.getpixel((160,197))[0], 200)
             self.assertGreater(image.getpixel((50,67))[2], 150)
+
+    def test_portrait_landscape_and_square_preserve_dimensions_and_safe_margins(self):
+        for size in ((240, 320), (320, 240), (240, 240)):
+            with self.subTest(size=size):
+                self.run_clip(size=size)
+
+    def test_original_subtitle_region_can_change_between_sections(self):
+        self.run_clip(moving=True)
 
     def test_caption_appears_above_original_while_scene_text_is_preserved(self):
         self.run_clip()

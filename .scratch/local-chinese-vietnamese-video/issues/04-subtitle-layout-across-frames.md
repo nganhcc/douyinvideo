@@ -16,3 +16,9 @@
 - [ ] Nếu không có vị trí hoặc thời gian hiển thị đáp ứng các ràng buộc, báo đoạn lỗi thay vì clip chữ, tràn khung hoặc âm thầm giảm quá nhỏ. Chính sách thử lại hoàn chỉnh thuộc ticket 06.
 - [ ] Nghiệm thu qua MP4 tạo từ lệnh với mẫu câu dài, đổi vị trí, có/không có phụ đề gốc và ba tỷ lệ khung hình; dùng cả kiểm tra timeline, kích thước chữ và xem frame đầu ra.
 
+
+## Comments
+
+- Đã thử thay đổi vị trí theo đoạn và kiểm tra vùng pixel thực gồm viền. Test CLI với OCR/ASR/TTS/dịch thay thế kiểm tra MP4 240×320, 320×240, 240×240, hai dòng phụ đề gốc đổi vị trí và frame quanh ranh giới lượt. Giọng và chữ được chia thành cùng các phần trước tổng hợp, thời gian căn theo thời lượng giọng thực. Chưa nghiệm thu ticket: cần mẫu thật đa dạng và nghe ngữ điệu sau khi chia; cần đánh giá sự ổn định vị trí khi OCR dao động giữa các câu. Không đánh dấu tiêu chí hoàn tất khi chưa có bằng chứng.
+
+- Thử model thật trên fixture 6 giây, 640×480 (`inputs/1.mp4` đoạn 3–5,8 giây, ghép chữ Trung và chữ trong cảnh), Whisper large-v3-turbo, Qwen3:8b, Mai Anh 1,6×, PaddleOCR: CLI tạo MP4; frame 1,0 giây cho thấy phụ đề Việt trên phụ đề gốc, chữ trong cảnh còn nguyên. Bản dịch “gợi ý” chưa phản ánh tốt 提示词; chưa coi đây là bằng chứng chất lượng dịch hay xác nhận ngữ điệu.
