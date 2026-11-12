@@ -18,3 +18,6 @@ Bản dịch tiếng Việt được hiển thị thành chữ theo thời gian 
 
 **Giọng đọc Việt**:
 Lời nói tiếng Việt đọc nội dung đã dịch cho video.
+
+**Vị trí phụ đề ước lượng**:
+Vị trí đặt phụ đề Việt dựa trên những lần quan sát phụ đề gốc trước đó, có thể không phản ánh vị trí phụ đề gốc tại đúng thời điểm câu Việt xuất hiện.
