@@ -66,3 +66,10 @@ Bằng chứng theo các tiêu chí ticket:
 9. **Khi không xác định được:** cue 100 ms trên nền phức tạp bị từ chối và không có MP4; test CLI giả lập kiểm tra vùng không nhận dạng và xung đột. Detector có thể không phát hiện chữ, nên vẫn có nguy cơ xuất sai; ticket chưa thể đóng.
 
 Test model thật có manifest với cue 100 ms **và** chữ cảnh cũng đã chạy riêng: từ chối, không công bố MP4 (88,6 giây). Bộ test mặc định: 16 test qua, 4 test model thật bỏ qua nếu chưa cấu hình. Các MP4/frame thử nằm trong `/tmp/ttvideo-labelled-v2` và `/tmp/ttvideo-labelled`; chúng là artifact tạm, không được đưa vào repo.
+
+
+### 2026-11-12 — chuẩn bị OCR trong workspace
+
+Đã thêm `scripts/setup_ocr.sh`: Python 3.11, các phiên bản khóa tại `requirements-ocr.txt`, model detector revision `ca867c897ecbca8873081573a802ad70d499cb94` và recognizer revision `b26c3587fda8da3c8ec0ce357214b4d661ff1558`. Script tải vào `.models/paddleocr` và xác minh SHA-256 của model, inference graph, cấu hình và YAML; dùng `.venv-ocr`, cache pip/HF/Paddle/XDG riêng trong `.models`. Model chính chủ công bố Apache-2.0. CLI mặc định tìm đúng môi trường và model trong workspace ngay cả khi chạy từ thư mục khác.
+
+Setup đã chạy thành công và chạy lại từ worktree, `pip check` không báo lỗi, cả tám SHA-256 khớp; kiểm tra khi biến `HF_HUB_CACHE` trỏ đến đường dẫn sentinel không tạo hoặc sửa đường dẫn đó. Model thật qua CLI từ thư mục ngoài worktree, không đặt `TTVIDEO_OCR_*`, qua test fixture (133,7 giây); 16 test CLI thông thường qua, các test thật khác mặc định skip. Các phép thử là macOS Apple Silicon/Python 3.11 và có mạng ở bước setup; chưa xác minh môi trường hệ điều hành khác hoặc offline toàn luồng. Thiết lập này không thay đổi các giới hạn chất lượng OCR, chi phí hoặc trạng thái chưa hoàn tất của ticket.

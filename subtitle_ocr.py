@@ -15,12 +15,18 @@ def intersects(a, b):
 
 def main():
     video, duration, directory = sys.argv[1:]
-    model_root = Path(os.environ.get('TTVIDEO_OCR_MODELS', '.models/paddleocr'))
+    root = Path(__file__).resolve().parent
+    model_root = Path(os.environ.get('TTVIDEO_OCR_MODELS', str(root / '.models/paddleocr')))
     detector = model_root / 'PP-OCRv5_server_det'
     recognizer = model_root / 'PP-OCRv5_server_rec'
     if not all((path / 'inference.json').is_file() and (path / 'inference.pdiparams').is_file() for path in (detector, recognizer)):
         raise RuntimeError(f'Thiếu model PaddleOCR tại {model_root}; cần chuẩn bị model local')
     os.environ['PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK'] = 'True'
+    os.environ['PADDLE_PDX_CACHE_HOME'] = str(root / '.models/ocr-paddle-cache')
+    os.environ['HF_HOME'] = str(root / '.models/ocr-hf-cache')
+    os.environ['HF_HUB_CACHE'] = str(root / '.models/ocr-hf-cache/hub')
+    os.environ['HF_XET_CACHE'] = str(root / '.models/ocr-hf-cache/xet')
+    os.environ['XDG_CACHE_HOME'] = str(root / '.models/ocr-xdg-cache')
     os.environ['HF_HUB_OFFLINE'] = '1'
     import numpy as np
     from paddleocr import PaddleOCR

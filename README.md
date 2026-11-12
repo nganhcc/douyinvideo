@@ -1,6 +1,6 @@
 # Dịch một clip tiếng Trung
 
-Bản thử dành cho clip rõ lời, một hoặc nhiều câu, không có phụ đề gốc và có đủ khoảng trống cho lời Việt. Các đoạn được dịch cùng ngữ cảnh và đọc tuần tự ở nhịp 1,6×; nếu độ trễ một đoạn vượt 1,5 giây hoặc câu cuối không vừa, lệnh dừng và báo khoảng thời gian nguồn. Chưa kiểm chứng chất lượng toàn luồng bằng model thật; không coi video được tạo là bằng chứng bản dịch chính xác. Bản này dừng nếu lời đọc không vừa video hoặc phụ đề không vừa hai dòng, chưa hỗ trợ chia phụ đề thành nhiều lượt, tự thử lại, hoặc kiểm tra độ tin cậy nhận dạng.
+Bản thử dành cho clip rõ lời, một hoặc nhiều câu và có đủ khoảng trống cho lời Việt; định vị phụ đề gốc vẫn đang thử nghiệm. Các đoạn được dịch cùng ngữ cảnh và đọc tuần tự ở nhịp 1,6×; nếu độ trễ một đoạn vượt 1,5 giây hoặc câu cuối không vừa, lệnh dừng và báo khoảng thời gian nguồn. Chưa kiểm chứng chất lượng toàn luồng bằng model thật; không coi video được tạo là bằng chứng bản dịch chính xác. Bản này dừng nếu lời đọc không vừa video hoặc phụ đề không vừa hai dòng, chưa hỗ trợ chia phụ đề thành nhiều lượt, tự thử lại, hoặc kiểm tra độ tin cậy nhận dạng.
 
 ## Chuẩn bị
 
@@ -26,13 +26,18 @@ Kiểm thử tự động (thử thành công dùng các bộ thay thế cục b
 
 ## Thử nghiệm định vị phụ đề gốc
 
-Nhánh thử nghiệm dùng PaddleOCR 3.3.3, PaddlePaddle 3.2.2, `PP-OCRv5_server_det` và `PP-OCRv5_server_rec`. Model OCR phải được chuẩn bị trước; đặt hai thư mục model có `inference.json` và `inference.pdiparams` dưới `TTVIDEO_OCR_MODELS`. Có thể dùng Python riêng chứa PaddleOCR bằng `TTVIDEO_OCR_PYTHON`; model TTS vẫn nằm trong Python chạy lệnh chính. Ví dụ với môi trường thử cục bộ:
+Chuẩn bị một lần trên macOS Apple Silicon với Python 3.11 và mạng để tải gói/model (trong phép thử dùng khoảng 1,4 GB cho môi trường, model và cache):
 
 ```sh
-TTVIDEO_OCR_PYTHON=/tmp/ttvideo-paddle-env/bin/python \
-TTVIDEO_OCR_MODELS=/tmp/ttvideo-paddle-models/official_models \
-HF_HUB_CACHE="$PWD/.models/hf-voice" \
-.venv-voice/bin/python translate_video.py inputs/clip.mp4 --output outputs/clip-vi.mp4
+./scripts/setup_ocr.sh
+```
+
+Đặt `PYTHON_FOR_OCR` tới Python 3.11 nếu `python3.11` không nằm trong `PATH`. Lệnh tạo `.venv-ocr`, cài các phiên bản trong `requirements-ocr.txt`, tải model vào `.models/paddleocr` và kiểm tra SHA-256. Các cache pip, Hugging Face và PaddleOCR của bước này cũng nằm dưới `.models`, không dùng hoặc sửa cache model giọng. Không cần thêm biến OCR khi chạy CLI từ bất kỳ thư mục nào; mặc định CLI dùng `.venv-ocr/bin/python` và `.models/paddleocr` của repo. Có thể chọn môi trường khác bằng `TTVIDEO_OCR_PYTHON` và `TTVIDEO_OCR_MODELS`.
+
+Model chính chủ là [PP-OCRv5_server_det](https://huggingface.co/PaddlePaddle/PP-OCRv5_server_det/tree/ca867c897ecbca8873081573a802ad70d499cb94) revision `ca867c897ecbca8873081573a802ad70d499cb94` và [PP-OCRv5_server_rec](https://huggingface.co/PaddlePaddle/PP-OCRv5_server_rec/tree/b26c3587fda8da3c8ec0ce357214b4d661ff1558) revision `b26c3587fda8da3c8ec0ce357214b4d661ff1558`, giấy phép Apache-2.0. Cấu hình thử dùng PaddleOCR 3.3.3, PaddlePaddle 3.2.2; toàn bộ phiên bản Python được ghi trong `requirements-ocr.txt`. Chạy lại `./scripts/setup_ocr.sh` để xác minh/cập nhật môi trường theo các phiên bản này; không cần xóa cache có sẵn. Sau setup, ví dụ:
+
+```sh
+HF_HUB_CACHE="$PWD/.models/hf-voice" .venv-voice/bin/python translate_video.py inputs/clip.mp4 --output outputs/clip-vi.mp4
 ```
 
 Pipeline chạy detector và nhận dạng trên từng frame video, so chữ OCR với lời Whisper theo thời gian, giữ khoảng cách phía trên vùng được nhận diện và dừng nếu vùng chữ phát hiện được giao với phụ đề Việt hoặc không nhận dạng được. Nếu detector không phát hiện vùng chữ, có thể dùng vị trí gần đáy kể cả trên nền không phẳng. Nó cũng dừng khi bản dịch còn chữ Hán. Đây là thử nghiệm: detector có thể bỏ sót chữ, nên kết quả chưa bảo đảm giữ mọi chữ trong cảnh và phụ đề gốc. Quét mọi frame tốn thời gian; chưa kiểm chứng chi phí trên video dài. Cần bộ mẫu đa dạng hơn, nghe giọng và thử offline trước khi nghiệm thu.
@@ -41,7 +46,7 @@ Pipeline chạy detector và nhận dạng trên từng frame video, so chữ OC
 Tạo bộ clip tổng hợp có nhãn (cần Pillow, font STHeiti macOS và `inputs/1.mp4`):
 
 ```sh
-.venv-voice/bin/python scripts/generate_ocr_fixtures.py inputs/1.mp4 /tmp/ttvideo-labelled
+.venv-voice/bin/python scripts/generate_ocr_fixtures.py inputs/1.mp4 .models/ocr-fixtures
 ```
 
-Thư mục đầu ra có clip không phụ đề, clip có cue một frame, clip có cue dài và `ground-truth.json`. Dùng thêm `TTVIDEO_REAL_FIXTURES_DIR=/tmp/ttvideo-labelled` cùng các biến model như trên để chạy các test model thật trong `tests/test_real_translation.py`; các test đó tốn nhiều thời gian và mặc định được bỏ qua.
+Thư mục đầu ra có clip không phụ đề, clip có cue một frame, clip có cue dài và `ground-truth.json`. Dùng thêm `TTVIDEO_REAL_FIXTURES_DIR=.models/ocr-fixtures` cùng các biến model như trên để chạy các test model thật trong `tests/test_real_translation.py`; các test đó tốn nhiều thời gian và mặc định được bỏ qua.

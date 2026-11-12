@@ -86,7 +86,10 @@ def subtitle_image(text, width, height, output, above=None):
 def locate_subtitles(video, segments, duration, visual, temp):
     # OCR is local and must be prepared before running the video command.
     command = os.environ.get('TTVIDEO_OCR_COMMAND')
-    ocr_python = os.environ.get('TTVIDEO_OCR_PYTHON', sys.executable)
+    default_ocr_python = sys.executable if command else str(ROOT / '.venv-ocr' / 'bin' / 'python')
+    ocr_python = os.environ.get('TTVIDEO_OCR_PYTHON', default_ocr_python)
+    if not command and 'TTVIDEO_OCR_PYTHON' not in os.environ and not Path(default_ocr_python).is_file():
+        raise RuntimeError('Thiếu môi trường OCR; chạy ./scripts/setup_ocr.sh')
     executable = [ocr_python, command] if command else [ocr_python, str(ROOT / 'subtitle_ocr.py')]
     result = run(executable + [str(video), str(duration), str(temp)], 'Định vị phụ đề gốc')
     frames = json.loads(result.stdout)
