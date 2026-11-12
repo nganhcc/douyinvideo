@@ -66,7 +66,7 @@ class SuccessTests(unittest.TestCase):
             fake_bin = root / 'bin'
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
-            whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'第一句','offsets':{'from':0,'to':1000}},{'text':'第二句','offsets':{'from':1000,'to':2000}},{'text':'第三句','offsets':{'from':5000,'to':6000}}]}))\n")
+            whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'第一句。','offsets':{'from':0,'to':1000}},{'text':'第二句。','offsets':{'from':1000,'to':2000}},{'text':'第三句','offsets':{'from':5000,'to':6000}}]}))\n")
             whisper.chmod(0o755)
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
             ocr = root / 'ocr.py'
@@ -104,6 +104,58 @@ class SuccessTests(unittest.TestCase):
             self.assertLess(numpy.max(numpy.abs(samples[int(3*22050):int(4*22050)])), .01)
             self.assertAlmostEqual(float(__import__('json').loads(subprocess.check_output(['ffprobe', '-v', 'error', '-show_format', '-of', 'json', str(output)]))['format']['duration']), 6.3, delta=.1)
 
+    def test_fragmented_speech_is_translated_as_a_complete_phrase(self):
+        try:
+            import PIL, numpy, importlib.metadata
+            if importlib.metadata.version('vieneu') != '3.7.1':
+                self.skipTest('requires voice environment')
+        except (ImportError, importlib.metadata.PackageNotFoundError):
+            self.skipTest('requires voice environment')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
+            model.touch()
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'anullsrc=r=22050:cl=mono', '-t', '6.3', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            fake_bin = root / 'bin'
+            fake_bin.mkdir()
+            whisper = fake_bin / 'whisper-cli'
+            whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'第一','offsets':{'from':0,'to':1000}},{'text':'句话。','offsets':{'from':1000,'to':2000}},{'text':'第三句','offsets':{'from':5000,'to':6000}}]}))\n")
+            whisper.chmod(0o755)
+            (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
+            ocr = root / 'ocr.py'
+            ocr.write_text("import json; print(json.dumps([{'time':0.5,'blank':True,'boxes':[]},{'time':1.5,'blank':True,'boxes':[]}]))")
+            class Handler(BaseHTTPRequestHandler):
+                calls = 0
+                def do_POST(self):
+                    self.rfile.read(int(self.headers['Content-Length']))
+                    Handler.calls += 1
+                    # A malformed first answer must be retried, not published.
+                    translations = [{'id': 1, 'translation': 'Mot cau'}, {'id': 2, 'translation': 'Ba'}]
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(json.dumps({'message': {'content': json.dumps(translations)}}).encode())
+                def log_message(self, *args): pass
+            server = HTTPServer(('127.0.0.1', 0), Handler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            env = dict(os.environ, TTVIDEO_OCR_COMMAND=str(ocr), TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
+            try:
+                result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
+            finally:
+                server.shutdown(); server.server_close()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(Handler.calls, 1)
+            self.assertIn('第一句话。', result.stdout)
+            self.assertIn('Mot cau', result.stdout)
+            self.assertIn('Ba', result.stdout)
+            decoded = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(output), '-vn', '-ac', '1', '-ar', '22050', '-f', 'f32le', '-'], check=True, capture_output=True).stdout
+            samples = numpy.frombuffer(decoded, dtype='<f4')
+            # The last sentence fits only if the preferred 0.2 s delay is relaxed.
+            # Check near its end as well as its start, to catch truncation.
+            for second in (0.5, 5.5, 6.1):
+                self.assertGreater(numpy.max(numpy.abs(samples[int(second*22050):int((second+.1)*22050)])), .01)
+            self.assertLess(numpy.max(numpy.abs(samples[int(3*22050):int(4*22050)])), .01)
+            self.assertAlmostEqual(float(__import__('json').loads(subprocess.check_output(['ffprobe', '-v', 'error', '-show_format', '-of', 'json', str(output)]))['format']['duration']), 6.3, delta=.1)
+
     def test_many_segments_remain_linked_across_translation_batches(self):
         try:
             import PIL, numpy, importlib.metadata
@@ -130,7 +182,9 @@ class SuccessTests(unittest.TestCase):
                     request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                     target = json.loads(request['messages'][1]['content'])['segments']
                     Handler.calls += 1
-                    translations = [{'id': item['id'], 'translation': 'Doan %d' % item['id']} for item in reversed(target)]
+                    translations = [] if len(target) == 3 and target[0]['id'] == 4 else [{'id': item['id'], 'translation': 'Doan %d' % item['id']} for item in reversed(target)]
+                    if len(target) == 1:
+                        translations = {str(item['id']): item['translation'] for item in translations}
                     self.send_response(200)
                     self.end_headers()
                     self.wfile.write(json.dumps({'message': {'content': json.dumps(translations)}}).encode())
@@ -143,7 +197,7 @@ class SuccessTests(unittest.TestCase):
             finally:
                 server.shutdown(); server.server_close()
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(Handler.calls, 2)
+            self.assertEqual(Handler.calls, 8)
             for number in range(1, 9):
                 line = next(line for line in result.stdout.splitlines() if line.startswith(f'Đoạn {number} nguồn'))
                 self.assertIn(f'Doan {number}', line)
@@ -198,6 +252,54 @@ class SuccessTests(unittest.TestCase):
             active = np.flatnonzero(np.abs(samples) > 0.01)
             self.assertGreater(active.size, 0)
             self.assertAlmostEqual((active[-1] - active[0]) / 22050, 1.25, delta=0.03)
+
+    def test_long_caption_is_split_into_successive_cues(self):
+        try:
+            import PIL  # noqa: F401
+            import numpy  # noqa: F401
+            import importlib.metadata
+            if importlib.metadata.version('vieneu') != '3.7.1':
+                self.skipTest('requires voice environment')
+        except (ImportError, importlib.metadata.PackageNotFoundError):
+            self.skipTest('requires voice environment')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
+            model.touch()
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'anullsrc=r=22050:cl=mono', '-t', '5', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            fake_bin = root / 'bin'
+            fake_bin.mkdir()
+            whisper = fake_bin / 'whisper-cli'
+            whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'你好','offsets':{'from':0,'to':1000}}]}))\n")
+            whisper.chmod(0o755)
+            (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
+            ocr = root / 'ocr.py'
+            ocr.write_text("import json,sys; json.dump([{'time':0.5,'blank':True,'boxes':[]},{'time':1.5,'blank':True,'boxes':[]}],sys.stdout)")
+            class Handler(BaseHTTPRequestHandler):
+                def do_POST(self):
+                    self.rfile.read(int(self.headers['Content-Length']))
+                    payload = json.dumps({'message': {'content': json.dumps([{'id': 1, 'translation': 'Xin chao moi nguoi chung ta se cung nhau di dao trong cong vien va ngam nhung bong hoa rat dep vao buoi sang'}])}}).encode()
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(payload)
+                def log_message(self, *args):
+                    pass
+            server = HTTPServer(('127.0.0.1', 0), Handler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            env = dict(os.environ, TTVIDEO_OCR_COMMAND=str(ocr), TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
+            try:
+                result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
+            finally:
+                server.shutdown()
+                server.server_close()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(output.is_file())
+            subprocess.run(['ffmpeg', '-v', 'error', '-i', str(output), '-f', 'null', '-'], check=True)
+            frames = []
+            for second in (0.4, 1.2):
+                image = subprocess.check_output(['ffmpeg', '-v', 'error', '-ss', str(second), '-i', str(output), '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-'])
+                frames.append(image)
+            self.assertNotEqual(frames[0], frames[1])
 
 
 if __name__ == '__main__':
