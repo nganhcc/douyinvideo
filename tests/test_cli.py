@@ -70,6 +70,8 @@ class SuccessTests(unittest.TestCase):
             whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'你好','offsets':{'from':0,'to':1000}}]}))\n")
             whisper.chmod(0o755)
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
+            ocr = root / 'ocr.py'
+            ocr.write_text("import json,sys; json.dump([{'time':0.5,'boxes':[]},{'time':1.5,'boxes':[]}],sys.stdout)")
             class Handler(BaseHTTPRequestHandler):
                 def do_POST(self):
                     self.rfile.read(int(self.headers['Content-Length']))
@@ -81,7 +83,7 @@ class SuccessTests(unittest.TestCase):
                     pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
+            env = dict(os.environ, TTVIDEO_OCR_COMMAND=str(ocr), TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
             try:
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
             finally:

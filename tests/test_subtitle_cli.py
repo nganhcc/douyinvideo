@@ -1,0 +1,91 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class SubtitleCommandTests(unittest.TestCase):
+    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False):
+        try:
+            import PIL  # noqa
+            import numpy  # noqa
+            import importlib.metadata
+            if importlib.metadata.version('vieneu') != '3.7.1':
+                self.skipTest('requires voice environment')
+        except (ImportError, importlib.metadata.PackageNotFoundError):
+            self.skipTest('requires voice environment')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
+            model.touch()
+            # White rectangle marks the original subtitle; blue marks unrelated scene text.
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=black:size=320x240:rate=10', '-f', 'lavfi', '-i', 'anullsrc=r=22050:cl=mono', '-vf', "drawbox=x=60:y=190:w=200:h=15:color=white:t=fill:enable='between(t,0.5,2.5)',drawbox=x=20:y=60:w=90:h=15:color=blue:t=fill", '-t', '5', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            fake_bin = root / 'bin'
+            fake_bin.mkdir()
+            whisper = fake_bin / 'whisper-cli'
+            whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'你好世界','offsets':{'from':500,'to':2500}}]}))\n")
+            whisper.chmod(0o755)
+            (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
+            # OCR adapter is a substitute for the local model, and reports the two marked regions.
+            ocr = root / 'ocr.py'
+            ocr.write_text("import json,sys\njson.dump([{'time':0.0,'boxes':[{'text':'广告','box':[20,60,110,75]}]},{'time':1.0,'boxes':[{'text':'广告','box':[20,60,110,75]},{'text':'你好世界','box':[60,190,260,205]}]},{'time':2.0,'boxes':[{'text':'广告','box':[20,60,110,75]},{'text':'你好世界','box':[60,190,260,205]}]},{'time':3.0,'boxes':[{'text':'广告','box':[20,60,110,75]}]}],sys.stdout)\n")
+            if unmatched:
+                ocr.write_text(ocr.read_text().replace('你好世界', '完全不同'))
+            if overlap:
+                ocr.write_text(ocr.read_text().replace('[20,60,110,75]', '[120,150,200,165]'))
+            if static:
+                ocr.write_text("import json; print(json.dumps([{'time': t, 'boxes': [{'text': '你好世界', 'box': [60,140,260,155]}]} for t in (0,1,2,3)]))")
+            if empty:
+                ocr.write_text("print('[]')")
+            class Handler(BaseHTTPRequestHandler):
+                def do_POST(self):
+                    self.rfile.read(int(self.headers['Content-Length']))
+                    self.send_response(200); self.end_headers(); self.wfile.write(json.dumps({"message":{"content":"Xin 你好" if han_translation else "Xin chao"}}).encode())
+                def log_message(self, *args): pass
+            server = HTTPServer(('127.0.0.1', 0), Handler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], TTVIDEO_OCR_COMMAND=str(ocr))
+            try:
+                result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
+            finally:
+                server.shutdown(); server.server_close()
+            if unmatched or overlap or static or han_translation or empty:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(output.exists())
+                self.assertIn('bản dịch' if han_translation else 'phụ đề gốc', result.stderr.lower())
+                return
+            self.assertEqual(result.returncode, 0, result.stderr)
+            frame = root / 'frame.png'
+            subprocess.run(['ffmpeg', '-v', 'error', '-ss', '1.2', '-i', str(output), '-frames:v', '1', str(frame)], check=True)
+            from PIL import Image
+            image = Image.open(frame).convert('RGB')
+            yellow = [(x,y) for y in range(240) for x in range(320) if (lambda p: p[0]>170 and p[1]>140 and p[2]<100)(image.getpixel((x,y)))]
+            self.assertTrue(yellow)
+            self.assertLess(max(y for _, y in yellow), 190)
+            self.assertGreater(image.getpixel((160,197))[0], 200)
+            self.assertGreater(image.getpixel((50,67))[2], 150)
+
+    def test_caption_appears_above_original_while_scene_text_is_preserved(self):
+        self.run_clip()
+
+    def test_unmatched_changing_original_text_fails_without_publishing_video(self):
+        self.run_clip(unmatched=True)
+
+    def test_scene_text_in_caption_area_fails_without_publishing_video(self):
+        self.run_clip(overlap=True)
+
+    def test_unchanging_speech_matched_text_is_ambiguous(self):
+        self.run_clip(static=True)
+
+    def test_translation_with_chinese_characters_fails_without_publishing(self):
+        self.run_clip(han_translation=True)
+
+    def test_no_ocr_frames_fails_without_publishing(self):
+        self.run_clip(empty=True)

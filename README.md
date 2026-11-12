@@ -23,3 +23,16 @@ Kiểm thử tự động (thử thành công dùng các bộ thay thế cục b
 ```
 
 Để nghiệm thu, dùng clip tiếng Trung rõ lời một câu 10–20 giây, không có phụ đề gốc; chạy lệnh trên với model thật, đối chiếu nội dung với bản chuẩn độc lập, nghe giọng so với mẫu Mai Anh 1,6×, xem phụ đề, kiểm tra thời lượng/framing và giải mã MP4. Lặp lại khi chặn mạng; ghi lại phiên bản whisper.cpp, digest model Whisper và Qwen, thời gian xử lý và các giới hạn quan sát được.
+
+## Thử nghiệm định vị phụ đề gốc
+
+Nhánh thử nghiệm dùng PaddleOCR 3.3.3, PaddlePaddle 3.2.2, `PP-OCRv5_server_det` và `PP-OCRv5_server_rec`. Model OCR phải được chuẩn bị trước; đặt hai thư mục model có `inference.json` và `inference.pdiparams` dưới `TTVIDEO_OCR_MODELS`. Có thể dùng Python riêng chứa PaddleOCR bằng `TTVIDEO_OCR_PYTHON`; model TTS vẫn nằm trong Python chạy lệnh chính. Ví dụ với môi trường thử cục bộ:
+
+```sh
+TTVIDEO_OCR_PYTHON=/tmp/ttvideo-paddle-env/bin/python \
+TTVIDEO_OCR_MODELS=/tmp/ttvideo-paddle-models/official_models \
+HF_HUB_CACHE="$PWD/.models/hf-voice" \
+.venv-voice/bin/python translate_video.py inputs/clip.mp4 --output outputs/clip-vi.mp4
+```
+
+Pipeline lấy một khung hình mỗi giây, so chữ OCR với lời Whisper theo thời gian, giữ khoảng cách phía trên vùng được nhận diện và dừng nếu vùng chữ phát hiện được giao với phụ đề Việt. Nó cũng dừng khi phát hiện bản dịch còn chữ Hán. Đây là thử nghiệm, chưa chứng minh nhận diện được mọi phụ đề hoặc chữ trong cảnh: chữ nhỏ, cue ngắn hơn khoảng lấy mẫu và sai số OCR có thể bị bỏ sót. Không dùng kết quả này làm bảo đảm an toàn cho video bất kỳ; cần bộ mẫu đánh dấu chuẩn, kiểm tra nghe và thử offline trước khi nghiệm thu.

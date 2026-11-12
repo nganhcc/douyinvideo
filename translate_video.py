@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Dịch một clip tiếng Trung rõ lời, một câu, sang video tiếng Việt."""
 import argparse
+from difflib import SequenceMatcher
 import importlib.metadata
 import json
 import math
@@ -41,10 +42,12 @@ def translate(text):
         raise RuntimeError(f'Dịch Qwen3-8B local: {exc}') from exc
     if not result:
         raise RuntimeError('Dịch Qwen3-8B trả về kết quả rỗng')
+    if any(('\u3400' <= c <= '\u4dbf') or ('\u4e00' <= c <= '\u9fff') or ('\uf900' <= c <= '\ufaff') or ('\U00020000' <= c <= '\U000323af') for c in result):
+        raise RuntimeError('Bản dịch còn chữ Hán, không thể tạo giọng Việt')
     return result
 
 
-def subtitle_image(text, width, height, output):
+def subtitle_image(text, width, height, output, above=None):
     from PIL import Image, ImageDraw, ImageFont
     font_path = os.environ.get('TTVIDEO_FONT', '/System/Library/Fonts/Supplemental/Arial Bold.ttf')
     font = ImageFont.truetype(font_path, max(16, round(height * .045)))
@@ -63,11 +66,63 @@ def subtitle_image(text, width, height, output):
     if len(lines) > 2 or any(draw.textbbox((0, 0), line, font=font, stroke_width=2)[2] > max_width for line in lines):
         raise RuntimeError('Phụ đề không vừa hai dòng; chưa hỗ trợ chia lượt trong ticket này')
     line_height = round(font.size * 1.35)
-    y = height - round(height * .09) - line_height * len(lines)
+    bottom = height - round(height * .09) if above is None else above - max(4, round(height * .015))
+    y = bottom - line_height * len(lines)
+    if y < max(4, round(height * .02)):
+        raise RuntimeError('Không đủ vùng an toàn phía trên phụ đề gốc')
     for line in lines:
         draw.text((width / 2, y), line, font=font, anchor='mt', fill='yellow', stroke_width=2, stroke_fill='black')
         y += line_height
     image.save(output)
+
+
+def locate_subtitles(video, segments, duration, visual, temp):
+    # OCR is local and must be prepared before running the video command.
+    command = os.environ.get('TTVIDEO_OCR_COMMAND')
+    ocr_python = os.environ.get('TTVIDEO_OCR_PYTHON', sys.executable)
+    executable = [ocr_python, command] if command else [ocr_python, str(ROOT / 'subtitle_ocr.py')]
+    result = run(executable + [str(video), str(duration), str(temp)], 'Định vị phụ đề gốc')
+    frames = json.loads(result.stdout)
+    if not frames:
+        raise RuntimeError('Không có khung hình OCR để xác định phụ đề gốc')
+    width, height = int(visual['width']), int(visual['height'])
+    chinese = lambda text: ''.join(c for c in text if '\u4e00' <= c <= '\u9fff')
+    regions = []
+    for frame in frames:
+        time = float(frame['time'])
+        speech = chinese(''.join(s['text'] for s in segments if s['offsets']['from'] / 1000 - 1 <= time <= s['offsets']['to'] / 1000 + 1))
+        for item in frame['boxes']:
+            x1, y1, x2, y2 = item['box']
+            text = chinese(item['text'])
+            if len(text) < 2 or not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
+                continue
+            if y1 < height * .5 or x2 < width * .2 or x1 > width * .8:
+                continue
+            common = sum(block.size for block in SequenceMatcher(None, text, speech, autojunk=False).get_matching_blocks())
+            match = common >= 2 and common / len(text) >= .5
+            region = next((r for r in regions if abs(r['top'] - y1) <= height * .04), None)
+            if region is None:
+                region = {'top': y1, 'items': []}
+                regions.append(region)
+            region['items'].append((time, y1, text, match))
+    matches = []
+    for region in regions:
+        items = region['items']
+        times = {item[0] for item in items}
+        texts = {item[2] for item in items}
+        if len(times) == len(frames) and len(texts) == 1:
+            if any(item[3] for item in items):
+                raise RuntimeError('Chữ trùng lời thoại nhưng không đổi theo thời gian; chưa xác định được phụ đề gốc')
+            continue  # unchanged unrelated scene text
+        if len(times) < 2 or not any(item[3] for item in items):
+            raise RuntimeError('Không đủ bằng chứng xác định vùng phụ đề gốc an toàn')
+        matches.extend(item for item in items if item[3])
+    if not matches:
+        return None, frames
+    tops = [item[1] for item in matches]
+    if max(tops) - min(tops) > height * .08:
+        raise RuntimeError('Vùng phụ đề gốc thay đổi, chưa xác định được vị trí an toàn')
+    return min(tops), frames
 
 
 def process(video, output, model, temp):
@@ -113,7 +168,19 @@ def process(video, output, model, temp):
     if end > duration - .1:
         raise RuntimeError(f'Giọng Việt {start:.2f}–{end:.2f}s không vừa video {duration:.2f}s; không cắt lời')
     caption = temp / 'caption.png'
-    subtitle_image(vietnamese, int(visual['width']), int(visual['height']), caption)
+    above, ocr_frames = locate_subtitles(video, segments, duration, visual, temp)
+    subtitle_image(vietnamese, int(visual['width']), int(visual['height']), caption, above)
+    from PIL import Image
+    with Image.open(caption) as caption_image:
+        bounds = caption_image.getbbox()
+    if bounds:
+        left, top, right, bottom = bounds
+        for frame in ocr_frames:
+            if start - 1 <= float(frame['time']) <= end + 1:
+                for item in frame['boxes']:
+                    x1, y1, x2, y2 = item['box']
+                    if left < x2 and right > x1 and top < y2 and bottom > y1:
+                        raise RuntimeError('Không có vùng phụ đề gốc và chữ trong cảnh an toàn để đặt phụ đề Việt')
     delay = round(start * 1000)
     candidate = temp / 'result.mp4'
     filters = (f"[0:v][2:v]overlay=0:0:enable='between(t,{start:.3f},{end:.3f})'[v];"

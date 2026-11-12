@@ -32,3 +32,13 @@ tesseract crop.png stdout -l chi_sim --tessdata-dir <tessdata> --psm 11
 ```
 
 Không tích hợp kết quả OCR này vào pipeline: chưa có bằng chứng đủ để phân biệt phụ đề gốc với chữ trong cảnh hay xác định an toàn vùng đặt phụ đề Việt. CLI hiện vẫn chỉ dành cho clip không có phụ đề gốc như README mô tả; không dùng CLI hiện tại làm demo ticket này. Cần mẫu ngắn có vùng đánh dấu chuẩn, phương pháp định vị đáng tin cậy, và kiểm thử CLI đầu-cuối với cả hai loại chữ trước khi đánh dấu hoàn tất hoặc mở khóa 04/05.
+
+### 2026-11-12 — thử PaddleOCR và nguyên mẫu CLI
+
+Đã cài riêng PaddleOCR 3.3.3, PaddlePaddle 3.2.2 trên Python 3.11 ARM64; dùng `PP-OCRv5_server_det` và `PP-OCRv5_server_rec`, tắt các bộ chỉnh hướng và làm phẳng tài liệu. SHA-256 `inference.pdiparams`: detector `183146fe9d9910352f68482f623bcbbb9fa7b9e8fa1463b9ad288cef00524d2d`; recognizer `63853f062a5f4089befc16f565a68277618e0da5cb45468b49d11079de0ada77`. Các thư mục cài/model thử nằm ngoài repo tại `/tmp/ttvideo-paddle-env` và `/tmp/ttvideo-paddle-models/official_models`, không sửa môi trường dùng chung.
+
+Trên `inputs/1.mp4`, frame 5 giây được nhận đúng `电影级别的提示词`, hộp `[355,528,565,556]`; Whisper nhận `95分钟电影级别的提示词`. Sáu frame 1, 3, 5, 7, 9, 12 giây cho các dòng thay đổi trong vùng này trong khi nhiều chữ giao diện tĩnh vẫn tồn tại. Đây chưa phải đánh giá recall có ground truth. Lần chạy thật 6 giây đầu đã cho bản dịch lẫn chữ Hán và che một phần chữ giao diện; sau đó đã thêm kiểm tra từ chối cả chữ Hán trong bản dịch và vùng OCR bị che. Trường hợp giao diện bị che được chạy lại và dừng mà không công bố MP4.
+
+Fixture tổng hợp 640×480, dài 6 giây: lời thật cắt giây 3–5,8 từ `inputs/1.mp4`, hình nền có `场景文字` ở trên và `95分钟电影级别的提示词` ở đáy trong 2,8 giây đầu. Chạy model thật cho MP4 dài 6 giây; xem frame tại giây 1 thấy chữ Việt vàng nằm trên dòng gốc, chữ trong cảnh và dòng gốc còn thấy. Whisper in `95分钟电影级别的提示词`, bản dịch là `Từ khóa gợi ý cấp độ phim 95 phút`, không chứa chữ trong cảnh. Fixture, MP4 và frame thử tại `/tmp/ttvideo-ocr/marked.mp4`, `/tmp/ttvideo-ocr/marked-vi.mp4`, `/tmp/ttvideo-ocr/marked-output.png`. Chưa nghe kiểm chứng giọng hoặc so dịch với bản chuẩn độc lập.
+
+Nguyên mẫu lấy mẫu OCR 1 frame/giây nên cue ngắn hoặc OCR bỏ sót có thể không được phát hiện; chữ tĩnh trùng lời thoại được coi là mơ hồ và dừng, nhưng các trường hợp mơ hồ khác chưa được chứng minh an toàn. Chưa kiểm chứng OCR, chất lượng dịch, nghe, offline toàn luồng hoặc tính tổng quát trên bộ mẫu chuẩn. Các test CLI dùng OCR/model thay thế không chứng minh chất lượng model thật. **Ticket chưa hoàn tất; không mở khóa 04/05.**
