@@ -15,3 +15,8 @@
 - [ ] Nghiệm thu tại ranh giới lệnh với file hỏng, thiếu model, lỗi tạm thời phục hồi được, lỗi kéo dài, đoạn lời không rõ và đoạn không thể căn vừa. Có thể kiểm soát điều kiện lỗi trong môi trường thử; không bổ sung seam công khai riêng cho từng model.
 - [ ] Kiểm tra thêm một lần chạy thành công sau các tình huống lỗi để xác nhận tài nguyên/file tạm không làm hỏng lần chạy tiếp theo. Không yêu cầu tự phát hiện được mọi lỗi ngữ nghĩa chỉ bằng kiểm tra tự động.
 
+
+## Comments
+
+- Triển khai một phần: subprocess có timeout 600 giây/lượt và thử tối đa ba lượt với mã 75 hoặc timeout; bản dịch lỗi cấu trúc có giới hạn và lỗi dịch vụ/model không phục hồi dừng sớm; TTS rỗng/im lặng/không hữu hạn được thử lại. Xuất tên đích nguyên tử không ghi đè; kiểm tra codec, kích thước, thời lượng và giải mã trước khi công bố.
+- Chưa nghiệm thu hoàn chỉnh: TTS trong tiến trình chưa có timeout cứng; chưa phân loại và thử lại lỗi tạm thời của mọi công đoạn, chưa kiểm tra clipping/tín hiệu hữu hạn của âm thanh thành phẩm hoặc xác định đáng tin cậy lời TTS thừa/lặp. Cần tiếp tục và kiểm chứng bằng model thật; không đánh dấu các tiêu chí hoàn thành.
