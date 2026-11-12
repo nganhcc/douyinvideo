@@ -353,6 +353,25 @@ class SuccessTests(unittest.TestCase):
                 image = subprocess.check_output(['ffmpeg', '-v', 'error', '-ss', str(second), '-i', str(output), '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-'])
                 frames.append(image)
             self.assertNotEqual(frames[0], frames[1])
+            # The fake voice lasts 1.25 s per cue, starting at 0.2 s. Check
+            # frames immediately around the 1.45 s boundary on a 10 fps video.
+            from PIL import Image
+            import io
+            masks = []
+            for second in (1.4, 1.5, 1.6):
+                data = subprocess.check_output(['ffmpeg', '-v', 'error', '-ss', str(second), '-i', str(output), '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-'])
+                picture = Image.open(io.BytesIO(data)).convert('RGB')
+                masks.append({(x, y) for y in range(picture.height) for x in range(picture.width)
+                              if (lambda p: p[0] > 170 and p[1] > 140 and p[2] < 100)(picture.getpixel((x, y)))})
+            self.assertTrue(all(masks))
+            self.assertGreater(len(masks[0] ^ masks[1]), 20)
+            self.assertLess(len(masks[1] ^ masks[2]), 20)
+            # Each displayed chunk is spoken separately, so transitions use the
+            # real durations of the synthesized chunks, not character counts.
+            import numpy as np
+            decoded = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', str(output), '-vn', '-ac', '1', '-ar', '22050', '-f', 'f32le', '-'])
+            active = np.flatnonzero(np.abs(np.frombuffer(decoded, dtype='<f4')) > .01)
+            self.assertGreater((active[-1] - active[0]) / 22050, 2.0)
 
 
 if __name__ == '__main__':

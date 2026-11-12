@@ -124,10 +124,18 @@ def subtitle_image(text, width, height, output, above=None):
     for line in lines:
         draw.text((width / 2, y), line, font=font, anchor='mt', fill='yellow', stroke_width=2, stroke_fill='black')
         y += line_height
+    # Validate the rendered alpha bounds, including the outline, rather than
+    # relying only on advance widths or the nominal line height.
+    bounds = image.getbbox()
+    horizontal_margin = math.ceil(width * .06)
+    vertical_margin = max(4, round(height * .02))
+    if (not bounds or bounds[0] < horizontal_margin or bounds[2] > width - horizontal_margin
+            or bounds[1] < vertical_margin or bounds[3] > bottom):
+        raise RuntimeError('Phụ đề vượt vùng an toàn')
     image.save(output)
 
 
-def subtitle_cues(text, width, height, temp, index, start, end, above):
+def subtitle_chunks(text, width, height, temp, index, above):
     # Divide only at word boundaries; keep one font size for the whole video.
     chunks = []
     words = []
@@ -145,18 +153,7 @@ def subtitle_cues(text, width, height, temp, index, start, end, above):
             words.append(word)
     if words:
         chunks.append(' '.join(words))
-    weights = [len(chunk.replace(' ', '')) for chunk in chunks]
-    total = sum(weights)
-    elapsed = 0
-    cues = []
-    for number, (chunk, weight) in enumerate(zip(chunks, weights)):
-        cue_start = start + (end - start) * elapsed / total
-        elapsed += weight
-        cue_end = end if number == len(chunks) - 1 else start + (end - start) * elapsed / total
-        caption = temp / f'caption-{index}-{number}.png'
-        subtitle_image(chunk, width, height, caption, above)
-        cues.append((caption, cue_start, cue_end))
-    return cues
+    return chunks
 
 
 def locate_subtitles(video, segments, duration, visual, temp):
@@ -191,6 +188,7 @@ def locate_subtitles(video, segments, duration, visual, temp):
             if region is None:
                 region = {'top': y1, 'items': []}
                 regions.append(region)
+            region['top'] = min(region['top'], y1)
             region['items'].append((time, y1, text, match, outside))
     matches = []
     for region in regions:
@@ -205,17 +203,14 @@ def locate_subtitles(video, segments, duration, visual, temp):
             raise RuntimeError('Chữ Trung thay đổi ở vùng chưa hỗ trợ xác định phụ đề gốc')
         if len(times) < 2 or not any(item[3] for item in items):
             raise RuntimeError('Không đủ bằng chứng xác định vùng phụ đề gốc an toàn')
-        matches.extend(item for item in items if item[3])
+        matches.extend((item[0], region['top'], *item[2:]) for item in items if item[3])
     if not matches:
-        return None, frames
-    tops = [item[1] for item in matches]
-    if max(tops) - min(tops) > height * .08:
-        raise RuntimeError('Vùng phụ đề gốc thay đổi, chưa xác định được vị trí an toàn')
-    return min(tops), frames
+        return [], frames
+    return matches, frames
 
 
 
-def reconcile_unclear_speech(fragments, frames, height, above):
+def reconcile_unclear_speech(fragments, frames, height, regions):
     # Only correct characters whose own ASR token has low probability. A repeated,
     # temporally aligned caption must agree everywhere else; OCR alone is not speech.
     for fragment in fragments:
@@ -240,7 +235,7 @@ def reconcile_unclear_speech(fragments, frames, height, above):
                 continue
             for item in frame['boxes']:
                 candidate = item['text'].strip()
-                if (above is None or abs(item['box'][1] - above) > height * .04
+                if (not any(t == float(frame['time']) and abs(item['box'][1] - top) <= height * .04 for t, top, *_ in regions)
                         or not isinstance(item.get('confidence'), (int, float)) or item['confidence'] < .9):
                     continue
                 matcher = SequenceMatcher(None, text, candidate, autojunk=False)
@@ -260,7 +255,7 @@ def reconcile_unclear_speech(fragments, frames, height, above):
             for item in frame['boxes']:
                 candidate = item['text'].strip()
                 x1, y1, x2, y2 = item['box']
-                if (above is None or abs(y1 - above) > height * .04 or len(candidate) != len(text)
+                if (not any(t == float(frame['time']) and abs(y1 - top) <= height * .04 for t, top, *_ in regions) or len(candidate) != len(text)
                         or not isinstance(item.get('confidence'), (int, float)) or item['confidence'] < .9):
                     continue
                 differences = [i for i, (a, b) in enumerate(zip(text, candidate)) if a != b]
@@ -294,8 +289,8 @@ def process(video, output, model, temp):
     fragments = [s for s in data.get('transcription', []) if s.get('text', '').strip()]
     if not fragments:
         raise RuntimeError('Không nhận dạng được lời thoại tiếng Trung')
-    above, ocr_frames = locate_subtitles(video, fragments, duration, visual, temp)
-    reconcile_unclear_speech(fragments, ocr_frames, int(visual['height']), above)
+    subtitle_regions, ocr_frames = locate_subtitles(video, fragments, duration, visual, temp)
+    reconcile_unclear_speech(fragments, ocr_frames, int(visual['height']), subtitle_regions)
     segments = []
     for index, fragment in enumerate(fragments):
         start, end = fragment['offsets']['from'], fragment['offsets']['to']
@@ -328,21 +323,40 @@ def process(video, output, model, temp):
         source_end = segment['offsets']['to'] / 1000
         if source_start < 0 or source_end <= source_start or source_end > duration + .1 or (index and source_start < segments[index - 1]['offsets']['from'] / 1000):
             raise RuntimeError(f'Timestamp lời thoại không hợp lệ: {source_start:.2f}–{source_end:.2f}s')
-        audio = tts.infer(vietnamese, voice='Mai Anh', temperature=0.8)
-        if audio.size == 0 or not np.isfinite(audio).all() or np.max(np.abs(audio)) < 1e-5:
-            raise RuntimeError(f'Giọng Mai Anh rỗng, im lặng hoặc không hữu hạn tại {source_start:.2f}–{source_end:.2f}s')
-        baseline, voice = temp / f'baseline-{index}.wav', temp / f'voice-{index}.wav'
-        tts.save(audio, baseline)
-        run(['ffmpeg', '-v', 'error', '-y', '-i', str(baseline), '-af', 'atempo=1.6', str(voice)], 'Điều chỉnh nhịp giọng')
-        voice_duration = float(probe(voice)['format']['duration'])
-        # Prefer a short delay, but use available room before the video ends.
+        # Render each cue as a distinct utterance. Its measured audio duration
+        # gives an actual boundary between the words displayed and spoken.
+        nearby = [item for item in subtitle_regions if source_start - 1 <= item[0] <= source_end + 1]
+        active = [item for item in nearby if source_start <= item[0] <= source_end]
+        relevant = active or nearby
+        above = min((item[1] for item in relevant), default=None)
+        try:
+            chunks = subtitle_chunks(vietnamese, int(visual['width']), int(visual['height']), temp, index, above)
+        except RuntimeError as exc:
+            raise RuntimeError(f'Phụ đề {source_start:.2f}–{source_end:.2f}s: {exc}') from exc
+        voices = []
+        for number, chunk in enumerate(chunks):
+            audio = tts.infer(chunk, voice='Mai Anh', temperature=0.8)
+            if audio.size == 0 or not np.isfinite(audio).all() or np.max(np.abs(audio)) < 1e-5:
+                raise RuntimeError(f'Giọng Mai Anh rỗng, im lặng hoặc không hữu hạn tại {source_start:.2f}–{source_end:.2f}s')
+            baseline, voice = temp / f'baseline-{index}-{number}.wav', temp / f'voice-{index}-{number}.wav'
+            tts.save(audio, baseline)
+            run(['ffmpeg', '-v', 'error', '-y', '-i', str(baseline), '-af', 'atempo=1.6', str(voice)], 'Điều chỉnh nhịp giọng')
+            voices.append((voice, float(probe(voice)['format']['duration'])))
+        voice_duration = sum(item[1] for item in voices)
         latest_start = math.floor((duration - voice_duration) * 1000) / 1000
         start = max(source_start, previous_end, min(source_start + .2, latest_start))
         start = math.ceil(start * 1000) / 1000
         end = start + voice_duration
         if start - source_start > 1.5 or end > duration:
             raise RuntimeError(f'Không căn được lời thoại {source_start:.2f}–{source_end:.2f}s: giọng Việt {start:.2f}–{end:.2f}s không vừa; không cắt lời')
-        cues = subtitle_cues(vietnamese, int(visual['width']), int(visual['height']), temp, index, start, end, above)
+        cues = []
+        cue_start = start
+        for number, ((voice, voice_length), chunk) in enumerate(zip(voices, chunks)):
+            cue_end = cue_start + voice_length
+            caption = temp / f'caption-{index}-{number}.png'
+            subtitle_image(chunk, int(visual['width']), int(visual['height']), caption, above)
+            cues.append((caption, cue_start, cue_end))
+            cue_start = cue_end
         from PIL import Image
         for caption, cue_start, cue_end in cues:
             with Image.open(caption) as caption_image:
@@ -355,8 +369,9 @@ def process(video, output, model, temp):
                             x1, y1, x2, y2 = item['box']
                             margin = max(4, round(int(visual['height']) * .015))
                             if left < x2 + margin and right > x1 - margin and top < y2 + margin and bottom > y1 - margin:
-                                raise RuntimeError('Không có vùng phụ đề gốc và chữ trong cảnh an toàn để đặt phụ đề Việt')
-        clips.append((voice, cues, start, end))
+                                raise RuntimeError(f'Không có vùng phụ đề gốc và chữ trong cảnh an toàn để đặt phụ đề Việt tại {cue_start:.2f}–{cue_end:.2f}s')
+        for (voice, _), cue in zip(voices, cues):
+            clips.append((voice, [cue], cue[1], cue[2]))
         previous_end = end
         print(f'Đoạn {index + 1} nguồn {source_start:.2f}–{source_end:.2f}s (mảnh {",".join(map(str, segment["source_ids"]))}): {segment["text"].strip()} | Việt {start:.2f}–{end:.2f}s (1.6x): {vietnamese}', flush=True)
 
