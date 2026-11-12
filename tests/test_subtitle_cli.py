@@ -5,6 +5,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import signal
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -22,7 +24,7 @@ class FakeOllamaHandler(BaseHTTPRequestHandler):
 
 
 class SubtitleCommandTests(unittest.TestCase):
-    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False, unclear=False, unresolved=False, clear_difference=False, disagreement=False, moving=False, size=None, changing_scene=False, strong_disagreement=False, low_multi=False, streamed=False, silent_hallucination=False, quiet_unclear=False, zero_hallucination=False, leading_silence=False):
+    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False, unclear=False, unresolved=False, clear_difference=False, disagreement=False, moving=False, size=None, changing_scene=False, strong_disagreement=False, low_multi=False, streamed=False, silent_hallucination=False, quiet_unclear=False, zero_hallucination=False, leading_silence=False, progress=False, cancel=False, ocr_timeout=False):
         try:
             import PIL  # noqa
             import numpy  # noqa
@@ -102,6 +104,13 @@ class SubtitleCommandTests(unittest.TestCase):
             if streamed:
                 original = ocr.read_text()
                 ocr.write_text("import contextlib,io,json,sys,pathlib\nout=io.StringIO()\nwith contextlib.redirect_stdout(out):\n" + ''.join(' ' + line + '\n' for line in original.splitlines()) + "frames=json.loads(out.getvalue())\np=pathlib.Path(sys.argv[3])/'ocr-frames.jsonl'\np.write_text(''.join(json.dumps(frame,ensure_ascii=False)+'\\n' for frame in frames))\nprint(json.dumps({'jsonl':str(p),'count':len(frames)}))\n")
+            if cancel or ocr_timeout:
+                marker = root / 'orphan'
+                ocr.write_text("import subprocess,sys,time\nsubprocess.Popen([sys.executable,'-c'," + repr("import time; time.sleep(2); open(" + repr(str(marker)) + ",'w').write('leaked')") + "])\nprint('OCR LIVE 中文', file=sys.stderr, flush=True)\ntime.sleep(30)\n")
+            if progress:
+                # The OCR worker waits for the CLI consumer to see stderr while
+                # stdout already exceeds a pipe buffer. Buffered forwarding fails.
+                ocr.write_text("import sys,time,pathlib\nprint(' ' * 100000, end='', flush=True)\nprint('OCR LIVE 中文', file=sys.stderr, flush=True)\np=pathlib.Path(" + repr(str(root / 'observed')) + ")\nend=time.monotonic()+3\nwhile not p.exists() and time.monotonic()<end: time.sleep(.02)\nif not p.exists(): sys.exit(1)\n" + ocr.read_text())
             class Handler(FakeOllamaHandler):
                 def do_POST(self):
                     self.rfile.read(int(self.headers['Content-Length']))
@@ -110,10 +119,41 @@ class SubtitleCommandTests(unittest.TestCase):
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
             env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], TTVIDEO_OCR_COMMAND=str(ocr))
+            if ocr_timeout:
+                env['TTVIDEO_OCR_TIMEOUT'] = '.2'
             try:
-                result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
+                command = [sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)]
+                if progress or cancel or ocr_timeout:
+                    with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+                        def observe():
+                            lines = []
+                            for line in proc.stderr:
+                                lines.append(line)
+                                if 'OCR LIVE 中文' in line:
+                                    (root / 'observed').touch()
+                                    if cancel:
+                                        proc.send_signal(signal.SIGINT)
+                            return ''.join(lines)
+                        captured = []
+                        reader = threading.Thread(target=lambda: captured.append(observe()))
+                        reader.start()
+                        stdout = proc.stdout.read()
+                        proc.wait(timeout=15)
+                        reader.join(timeout=5)
+                        result = subprocess.CompletedProcess(command, proc.returncode, stdout, captured[0])
+                    self.assertTrue((root / 'observed').exists(), result.stderr)
+                else:
+                    result = subprocess.run(command, env=env, capture_output=True, text=True)
             finally:
                 server.shutdown(); server.server_close()
+            if cancel or ocr_timeout:
+                self.assertNotEqual(result.returncode, 0)
+                time.sleep(2.1)
+                self.assertFalse(marker.exists(), 'OCR grandchild survived CLI interrupt')
+                self.assertFalse(output.exists())
+                if ocr_timeout:
+                    self.assertIn('Hết thời gian', result.stderr)
+                return
             if unmatched or overlap or static or han_translation or empty or no_boxes or near or high or unknown or unresolved or disagreement or strong_disagreement or quiet_unclear:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(output.exists())
@@ -190,6 +230,15 @@ class SubtitleCommandTests(unittest.TestCase):
 
     def test_asr_text_in_exact_digital_silence_is_not_narrated(self):
         self.run_clip(silent_hallucination=True)
+
+    def test_ocr_timeout_kills_worker_and_children_after_live_progress(self):
+        self.run_clip(ocr_timeout=True)
+
+    def test_interrupting_cli_kills_ocr_and_its_children(self):
+        self.run_clip(cancel=True)
+
+    def test_ocr_progress_is_visible_before_worker_finishes(self):
+        self.run_clip(progress=True)
 
     def test_streamed_ocr_retains_subtitle_and_scene_text(self):
         self.run_clip(streamed=True)

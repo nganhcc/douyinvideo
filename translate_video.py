@@ -8,6 +8,9 @@ import math
 import os
 import re
 import signal
+import selectors
+import time
+import codecs
 import shutil
 import sqlite3
 from pathlib import Path
@@ -21,7 +24,40 @@ import urllib.error
 ROOT = Path(__file__).resolve().parent
 
 
-def run(command, stage, *, timeout=None, attempts=3):
+def communicate_progress(process, timeout):
+    """Drain both pipes concurrently; keep JSON stdout and a bounded stderr tail."""
+    stdout, stderr = bytearray(), bytearray()
+    decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
+    deadline = time.monotonic() + timeout
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stdout, selectors.EVENT_READ, 'stdout')
+        selector.register(process.stderr, selectors.EVENT_READ, 'stderr')
+        while selector.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(process.args, timeout, stderr=bytes(stderr))
+            for key, _ in selector.select(remaining):
+                chunk = os.read(key.fileobj.fileno(), 8192)
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    continue
+                if key.data == 'stdout':
+                    stdout.extend(chunk)
+                else:
+                    stderr.extend(chunk)
+                    del stderr[:-65536]
+                    sys.stderr.write(decoder.decode(chunk))
+                    sys.stderr.flush()
+    sys.stderr.write(decoder.decode(b'', final=True))
+    sys.stderr.flush()
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise subprocess.TimeoutExpired(process.args, timeout, stderr=bytes(stderr))
+    process.wait(timeout=remaining)
+    return stdout.decode('utf-8', errors='replace'), stderr.decode('utf-8', errors='replace')
+
+
+def run(command, stage, *, timeout=None, attempts=3, progress=False):
     # Kill the whole process group: OCR can spawn ffmpeg, which otherwise keeps
     # the captured pipes open after its parent times out.
     if timeout is None:
@@ -30,16 +66,19 @@ def run(command, stage, *, timeout=None, attempts=3):
             raise RuntimeError('TTVIDEO_STAGE_TIMEOUT phải lớn hơn 0 và không quá 600 giây')
     for attempt in range(attempts):
         try:
-            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=not progress, start_new_session=True)
             try:
-                stdout, stderr = process.communicate(timeout=timeout)
-            except subprocess.TimeoutExpired:
+                stdout, stderr = communicate_progress(process, timeout) if progress else process.communicate(timeout=timeout)
+            except BaseException:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
                 process.communicate()
                 raise
+            finally:
+                process.stdout.close()
+                process.stderr.close()
             if process.returncode:
                 raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
             return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
@@ -265,7 +304,7 @@ def locate_subtitles(video, segments, duration, visual, temp):
     timeout = float(os.environ.get('TTVIDEO_OCR_TIMEOUT', str(min(172800, max(600, duration * 360)))))
     if not math.isfinite(timeout) or not 0 < timeout <= 172800:
         raise RuntimeError('TTVIDEO_OCR_TIMEOUT phải lớn hơn 0 và không quá 172800 giây')
-    result = run(executable + [str(video), str(duration), str(temp)], 'Định vị phụ đề gốc', timeout=timeout, attempts=1)
+    result = run(executable + [str(video), str(duration), str(temp)], 'Định vị phụ đề gốc', timeout=timeout, attempts=1, progress=True)
     result_data = json.loads(result.stdout)
     frames = OCRFrames(temp / 'ocr.sqlite')
     if isinstance(result_data, dict):

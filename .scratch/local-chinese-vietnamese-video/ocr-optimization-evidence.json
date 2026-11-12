@@ -1,0 +1,141 @@
+{
+  "date": "2026-11-12",
+  "host": "M2 Pro 32GB, 10 CPU cores",
+  "input": "inputs/1.mp4 (922x576,30fps,49.805s)",
+  "samples": "Three consecutive frames at source frame0,750,1440. FFV1 RGB lossless segments, sequential cache0/cache1. Original user OCR exited before these runs. Full-frame detector on every changed decoded frame.",
+  "timing_limitations": "Single run per configuration; no confidence intervals; startup included. RSS is OCR process only, not system total. First sample off RSS not recorded.",
+  "equality_limitations": "Same-segment JSONL equality includes time/text/score/box/detector flags. Start segment text/score/box match saved original active-run reference; MKV timebase rounds33.333ms to33ms, so original-container timestamps are not identical. No manually read quality corpus or full-video acceptance.",
+  "runs": [
+    {
+      "sample": "start",
+      "source_frame_indices": [
+        0,
+        1,
+        2
+      ],
+      "cache_off": {
+        "elapsed_seconds": 29.49086483300198,
+        "setup_seconds": 1.5347261249553412,
+        "decode_seconds": 0.046024292008951306,
+        "detection_seconds": 6.461508624954149,
+        "recognition_seconds": 21.392257458879612,
+        "pipeline_seconds": 27.86299287492875,
+        "write_seconds": 0.0006126660155132413,
+        "detector_calls": 3,
+        "recognizer_calls": 35,
+        "frame_cache_hits": 0,
+        "tensor_cache_hits": 0,
+        "tensor_cache_misses": 0,
+        "recognizer_inference_calls": 35
+      },
+      "cache_on": {
+        "elapsed_seconds": 27.944614707957953,
+        "setup_seconds": 1.5708532909629866,
+        "decode_seconds": 0.0461713750846684,
+        "detection_seconds": 6.51247562491335,
+        "recognition_seconds": 19.759995377040468,
+        "pipeline_seconds": 26.281701124971732,
+        "write_seconds": 0.0006193328881636262,
+        "detector_calls": 3,
+        "recognizer_calls": 35,
+        "frame_cache_hits": 0,
+        "tensor_cache_bytes": 9650,
+        "tensor_cache_hits": 26,
+        "tensor_cache_misses": 175,
+        "recognizer_inference_calls": 35
+      },
+      "jsonl_exactly_equal": true,
+      "speedup": 1.0553326693247873,
+      "off_process_max_rss_bytes": null,
+      "on_process_max_rss_bytes": 6187728896
+    },
+    {
+      "sample": "middle",
+      "source_frame_indices": [
+        750,
+        751,
+        752
+      ],
+      "cache_off": {
+        "elapsed_seconds": 24.092927874997258,
+        "setup_seconds": 1.6095227919286117,
+        "decode_seconds": 0.05802579200826585,
+        "detection_seconds": 6.444547249586321,
+        "recognition_seconds": 15.92417528515216,
+        "pipeline_seconds": 22.378345291828737,
+        "write_seconds": 0.0008811670122668147,
+        "detector_calls": 3,
+        "recognizer_calls": 42,
+        "frame_cache_hits": 0,
+        "tensor_cache_bytes": 0,
+        "tensor_cache_hits": 0,
+        "tensor_cache_misses": 0,
+        "recognizer_inference_calls": 42
+      },
+      "cache_on": {
+        "elapsed_seconds": 16.725267375004478,
+        "setup_seconds": 1.6048774999799207,
+        "decode_seconds": 0.059306582901626825,
+        "detection_seconds": 6.3897703748662025,
+        "recognition_seconds": 8.615152497426607,
+        "pipeline_seconds": 15.014228457934223,
+        "write_seconds": 0.0008342500077560544,
+        "detector_calls": 3,
+        "recognizer_calls": 42,
+        "frame_cache_hits": 0,
+        "tensor_cache_bytes": 6025,
+        "tensor_cache_hits": 123,
+        "tensor_cache_misses": 123,
+        "recognizer_inference_calls": 31
+      },
+      "jsonl_exactly_equal": true,
+      "speedup": 1.440510775391464,
+      "off_process_max_rss_bytes": 5816893440,
+      "on_process_max_rss_bytes": 5839749120
+    },
+    {
+      "sample": "end",
+      "source_frame_indices": [
+        1440,
+        1441,
+        1442
+      ],
+      "cache_off": {
+        "elapsed_seconds": 26.68178091594018,
+        "setup_seconds": 1.545358374947682,
+        "decode_seconds": 0.05901779199484736,
+        "detection_seconds": 6.527597626089118,
+        "recognition_seconds": 18.493104712455533,
+        "pipeline_seconds": 25.03079729201272,
+        "write_seconds": 0.0008387919515371323,
+        "detector_calls": 3,
+        "recognizer_calls": 47,
+        "frame_cache_hits": 0,
+        "tensor_cache_bytes": 0,
+        "tensor_cache_hits": 0,
+        "tensor_cache_misses": 0,
+        "recognizer_inference_calls": 47
+      },
+      "cache_on": {
+        "elapsed_seconds": 22.744656833005138,
+        "setup_seconds": 1.5433465000241995,
+        "decode_seconds": 0.058671999839134514,
+        "detection_seconds": 6.457414499949664,
+        "recognition_seconds": 14.629212578642182,
+        "pipeline_seconds": 21.096139084082097,
+        "write_seconds": 0.0007977080531418324,
+        "detector_calls": 3,
+        "recognizer_calls": 47,
+        "frame_cache_hits": 0,
+        "tensor_cache_bytes": 10370,
+        "tensor_cache_hits": 59,
+        "tensor_cache_misses": 215,
+        "recognizer_inference_calls": 47
+      },
+      "jsonl_exactly_equal": true,
+      "speedup": 1.1731010545396234,
+      "off_process_max_rss_bytes": 5871206400,
+      "on_process_max_rss_bytes": 5874745344
+    }
+  ]
+}
