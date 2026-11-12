@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SubtitleCommandTests(unittest.TestCase):
-    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False, unclear=False, unresolved=False, clear_difference=False, disagreement=False, moving=False, size=None):
+    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False, unclear=False, unresolved=False, clear_difference=False, disagreement=False, moving=False, size=None, changing_scene=False, strong_disagreement=False):
         try:
             import PIL  # noqa
             import numpy  # noqa
@@ -37,6 +37,8 @@ class SubtitleCommandTests(unittest.TestCase):
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
             whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'你好世界','offsets':{'from':500,'to':2500}}]}))\n")
+            if strong_disagreement:
+                whisper.write_text(whisper.read_text().replace("'text':'你好世界'", "'text':'有一帮人在那藏着椰子','tokens':[{'text':'有一帮人在那藏着椰子','p':0.99}]"))
             if unclear or unresolved or clear_difference or disagreement:
                 whisper.write_text(whisper.read_text().replace("'text':'你好世界'", "'text':'你好世畀','tokens':[{'text':'[_BEG_]','p':0.5},{'text':'你好世','p':0.99},{'text':'畀','p':0.1},{'text':'[_TT_50]','p':0.1}]"))
             if disagreement:
@@ -48,6 +50,10 @@ class SubtitleCommandTests(unittest.TestCase):
             # OCR adapter is a substitute for the local model, and reports the two marked regions.
             ocr = root / 'ocr.py'
             ocr.write_text("import json,sys\njson.dump([{'time':0.0,'boxes':[{'text':'广告','box':[20,60,110,75]}]},{'time':1.0,'boxes':[{'text':'广告','box':[20,60,110,75]},{'text':'你好世界','box':[60,190,260,205],'confidence':0.99}]},{'time':2.0,'boxes':[{'text':'广告','box':[20,60,110,75]},{'text':'你好世界','box':[60,190,260,205],'confidence':0.99}]},{'time':3.0,'boxes':[{'text':'广告','box':[20,60,110,75]}]}],sys.stdout)\n")
+            if strong_disagreement:
+                ocr.write_text(ocr.read_text().replace('你好世界', '有一帮人在那藏着掖着'))
+            if changing_scene:
+                ocr.write_text(ocr.read_text().replace("{'time':2.0,'boxes':[{'text':'广告'", "{'time':2.0,'boxes':[{'text':'网站'"))
             if unresolved:
                 ocr.write_text("import json; print(json.dumps([{'time': t, 'detector_checked': True, 'boxes': []} for t in (0,1,2,3)]))")
             if unmatched:
@@ -85,10 +91,10 @@ class SubtitleCommandTests(unittest.TestCase):
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
             finally:
                 server.shutdown(); server.server_close()
-            if unmatched or overlap or static or han_translation or empty or no_boxes or near or high or unknown or unresolved or disagreement:
+            if unmatched or overlap or static or han_translation or empty or no_boxes or near or high or unknown or unresolved or disagreement or strong_disagreement:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(output.exists())
-                self.assertIn('lời thoại' if unresolved or disagreement else 'bản dịch' if han_translation else 'phụ đề gốc', result.stderr.lower())
+                self.assertIn('lời thoại' if unresolved or disagreement or strong_disagreement else 'bản dịch' if han_translation else 'phụ đề gốc', result.stderr.lower())
                 return
             self.assertEqual(result.returncode, 0, result.stderr)
             if clear_difference:
@@ -151,8 +157,14 @@ class SubtitleCommandTests(unittest.TestCase):
     def test_unclear_character_uses_repeated_matching_original_subtitle(self):
         self.run_clip(unclear=True)
 
+    def test_changing_unrelated_scene_text_stays_outside_translation(self):
+        self.run_clip(changing_scene=True)
+
     def test_clear_speech_is_not_replaced_by_different_subtitle(self):
         self.run_clip(clear_difference=True)
+
+    def test_high_confidence_is_not_proof_when_multiple_characters_disagree(self):
+        self.run_clip(strong_disagreement=True)
 
     def test_moderate_confidence_disagreement_fails_instead_of_guessing(self):
         self.run_clip(disagreement=True)

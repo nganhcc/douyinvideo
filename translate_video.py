@@ -191,6 +191,11 @@ def locate_subtitles(video, segments, duration, visual, temp):
             region['top'] = min(region['top'], y1)
             region['items'].append((time, y1, text, match, outside))
     matches = []
+    # Other regions remain collision obstacles even when they are not subtitles.
+    # Ignore changing scene text only when speech-correlated captions are found
+    # in a separate supported region.
+    has_supported_region = any(any(item[3] and not item[4] for item in region['items'])
+                               for region in regions)
     for region in regions:
         items = region['items']
         times = {item[0] for item in items}
@@ -200,6 +205,8 @@ def locate_subtitles(video, segments, duration, visual, temp):
                 raise RuntimeError('Chữ trùng lời thoại nhưng không đổi theo thời gian; chưa xác định được phụ đề gốc')
             continue  # unchanged unrelated scene text
         if any(item[4] for item in items):
+            if has_supported_region and not any(item[3] for item in items):
+                continue
             raise RuntimeError('Chữ Trung thay đổi ở vùng chưa hỗ trợ xác định phụ đề gốc')
         if len(times) < 2 or not any(item[3] for item in items):
             raise RuntimeError('Không đủ bằng chứng xác định vùng phụ đề gốc an toàn')
@@ -242,7 +249,7 @@ def reconcile_unclear_speech(fragments, frames, height, regions):
                 if matcher.ratio() < .65:
                     continue
                 affected = [i for tag, a, b, _, _ in matcher.get_opcodes() if tag != 'equal' for i in range(a, b)]
-                if any(.3 <= confidence[i] < .7 for i in affected):
+                if len(affected) >= 2 or any(.3 <= confidence[i] < .7 for i in affected):
                     disagreements.setdefault(candidate, set()).add(float(frame['time']))
         if any(len(times) >= 2 for times in disagreements.values()):
             raise RuntimeError(f'Lời thoại và phụ đề gốc bất đồng tại {start:.2f}–{end:.2f}s, không đủ căn cứ chọn nội dung')
