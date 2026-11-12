@@ -37,3 +37,12 @@ Visual first frame: Safari screen recording of Higgsfield page with navigation, 
 3. Avoid enabling built-in `PADDLE_PDX_INFER_BENCHMARK` blindly: local benchmark utility has iteration/warmup machinery; lightweight perf_counter wrappers give one-pass measurements without replay.
 4. Add exact normalized tensor cache only with explicit width/batch tests and bounded memory, or retain whole-batch cache and first measure natural hit rate. Approximate crop matching requires separate content/position/time quality gate.
 5. Later benchmark sequential representative beginning/middle/end clips with unchanged full-frame detector and same local models, controlling thread settings and recording output equality. No threading result here meets5× target; cache/ROI must be investigated with evidence.
+
+## Approximate-key experiments and release decision
+
+Two temporary prototypes were tested outside the repository against the same first three source frames. Neither is shipped.
+
+- A binary foreground mask from the mean normalized RGB channels, retaining exact mask bits and geometry, took19.887s against27.945s for the exact cache. It changed49 recognized texts and63 confidence values; dim text on dark backgrounds collapsed to indistinguishable masks. Detector boxes stayed unchanged. This speedup fails the content gate.
+- A refinement trimmed trailing zero padding and used the mask only when normalized grayscale p95−p5 was at least0.2 and foreground fraction was between0.01 and0.99; other samples retained exact keys. It took26.449s, only about5.4% less than the exact cache, and still changed one recognized text (`今` to `2` in a tiny top-bar box), plus13 confidence values. It also fails the content gate.
+
+These results reject these two designs, not all possible approximate matching. No approximate cache is enabled or included in product code. Full-frame pixel-change measurements on the first four frames also span the whole image, including after pixel-difference thresholds; a simple changed-rectangle ROI has no demonstrated benefit here. Reducing detector frequency or restricting its region needs a separately validated design for brief and moving subtitles. The5× target remains unmet; this iteration does not establish full-video or five-minute acceptance.
