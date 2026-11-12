@@ -70,7 +70,7 @@ class SuccessTests(unittest.TestCase):
             whisper.chmod(0o755)
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
             ocr = root / 'ocr.py'
-            ocr.write_text("import json; print(json.dumps([{'time':0.5,'boxes':[]},{'time':1.5,'boxes':[]}]))")
+            ocr.write_text("import json; print(json.dumps([{'time':0.5,'blank':True,'boxes':[]},{'time':1.5,'blank':True,'boxes':[]}]))")
             class Handler(BaseHTTPRequestHandler):
                 def do_POST(self):
                     self.rfile.read(int(self.headers['Content-Length']))
@@ -117,7 +117,7 @@ class SuccessTests(unittest.TestCase):
             whisper.chmod(0o755)
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
             ocr = root / 'ocr.py'
-            ocr.write_text("import json,sys; json.dump([{'time':0.5,'boxes':[]},{'time':1.5,'boxes':[]}],sys.stdout)")
+            ocr.write_text("import json,sys; json.dump([{'time':0.5,'blank':True,'boxes':[]},{'time':1.5,'blank':True,'boxes':[]}],sys.stdout)")
             class Handler(BaseHTTPRequestHandler):
                 def do_POST(self):
                     self.rfile.read(int(self.headers['Content-Length']))

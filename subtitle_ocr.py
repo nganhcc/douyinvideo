@@ -16,16 +16,21 @@ def main():
         raise RuntimeError(f'Thiếu model PaddleOCR tại {model_root}; cần chuẩn bị model local')
     os.environ['PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK'] = 'True'
     os.environ['HF_HUB_OFFLINE'] = '1'
+    from PIL import Image, ImageStat
     from paddleocr import PaddleOCR
     ocr = PaddleOCR(text_detection_model_dir=str(detector), text_recognition_model_dir=str(recognizer),
                     use_doc_orientation_classify=False, use_doc_unwarping=False, use_textline_orientation=False)
     frames = Path(directory) / 'ocr-frames'
     frames.mkdir()
-    subprocess.run(['ffmpeg', '-v', 'error', '-i', video, '-vf', 'fps=1', str(frames / '%06d.png')], check=True)
+    subprocess.run(['ffmpeg', '-v', 'error', '-i', video, '-vf', 'fps=4', str(frames / '%06d.png')], check=True)
     results = []
     for index, path in enumerate(sorted(frames.glob('*.png'))):
         result = ocr.predict(str(path))[0]
-        results.append({'time': index + .5, 'boxes': [
+        with Image.open(path) as image:
+            # Flat frames provide independent evidence of absence of visible text.
+            spread = ImageStat.Stat(image.convert('RGB')).extrema
+            blank = all(hi - lo <= 6 for lo, hi in spread)
+        results.append({'time': (index + .5) / 4, 'blank': blank, 'boxes': [
             {'text': text, 'box': [int(n) for n in box]}
             for text, box in zip(result['rec_texts'], result['rec_boxes'])
         ]})

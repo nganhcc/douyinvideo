@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SubtitleCommandTests(unittest.TestCase):
-    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False):
+    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False):
         try:
             import PIL  # noqa
             import numpy  # noqa
@@ -42,8 +42,14 @@ class SubtitleCommandTests(unittest.TestCase):
                 ocr.write_text(ocr.read_text().replace('[20,60,110,75]', '[120,150,200,165]'))
             if static:
                 ocr.write_text("import json; print(json.dumps([{'time': t, 'boxes': [{'text': '你好世界', 'box': [60,140,260,155]}]} for t in (0,1,2,3)]))")
+            if high:
+                ocr.write_text(ocr.read_text().replace('[60,190,260,205]', '[10,50,210,65]'))
+            if near:
+                ocr.write_text(ocr.read_text().replace('[20,60,110,75]', '[120,145,200,160]'))
             if empty:
                 ocr.write_text("print('[]')")
+            if no_boxes:
+                ocr.write_text("import json; print(json.dumps([{'time':t,'boxes':[]} for t in (0,1,2,3)]))")
             class Handler(BaseHTTPRequestHandler):
                 def do_POST(self):
                     self.rfile.read(int(self.headers['Content-Length']))
@@ -56,7 +62,7 @@ class SubtitleCommandTests(unittest.TestCase):
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
             finally:
                 server.shutdown(); server.server_close()
-            if unmatched or overlap or static or han_translation or empty:
+            if unmatched or overlap or static or han_translation or empty or no_boxes or near or high:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(output.exists())
                 self.assertIn('bản dịch' if han_translation else 'phụ đề gốc', result.stderr.lower())
@@ -89,3 +95,12 @@ class SubtitleCommandTests(unittest.TestCase):
 
     def test_no_ocr_frames_fails_without_publishing(self):
         self.run_clip(empty=True)
+
+    def test_empty_ocr_boxes_do_not_certify_marked_original_as_safe(self):
+        self.run_clip(no_boxes=True)
+
+    def test_text_near_caption_needs_safety_margin(self):
+        self.run_clip(near=True)
+
+    def test_unsupported_high_original_region_does_not_use_bottom_fallback(self):
+        self.run_clip(high=True)
