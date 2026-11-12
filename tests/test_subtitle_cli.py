@@ -371,6 +371,59 @@ class PaddleOCR:
                        for t, caption in ((.7, '你好世界'), (1, '你好世界'), (2, '你好世介'))],
             'sources': ['你好世畀'], 'positions': []})
 
+    def test_one_credible_confident_character_conflict_vetoes_sparse_correction(self):
+        self.run_clip(placement={
+            'duration': 31,
+            'fragments': [{'text': '你好世畀', 'offsets': {'from': 0, 'to': 31000},
+                           'tokens': [{'text': '你好世', 'p': .99}, {'text': '畀', 'p': .1}]}],
+            'translations': ['Xin chao'],
+            'frames': [{'time': t, 'boxes': [{'text': caption, 'box': [60, 190, 260, 205], 'confidence': .99}]}
+                       for t, caption in ((.5, '你好世界'), (2, '你好世界'), (30, '你们世畀'))],
+            'sampled': True, 'sources': ['你好世畀'], 'positions': []})
+
+    def test_one_credible_multiple_character_conflict_vetoes_sparse_correction(self):
+        self.run_clip(placement={
+            'fragments': [{'text': '今天你好世界朋反', 'offsets': {'from': 0, 'to': 5000},
+                           'tokens': [{'text': '今天你好世界朋', 'p': .99}, {'text': '反', 'p': .1}]}],
+            'translations': ['Xin chao'],
+            'frames': [{'time': t, 'boxes': [{'text': caption, 'box': [60, 190, 260, 205], 'confidence': .99}]}
+                       for t, caption in ((.5, '今天你好世界朋友'), (2, '今天你好世界朋友'), (4, '明天你们世界朋反'))],
+            'sources': ['今天你好世界朋反'], 'positions': []})
+
+    def test_credible_inserted_or_deleted_caption_character_vetoes_sparse_correction(self):
+        for caption in ('你好世畀啊', '你好世'):
+            with self.subTest(caption=caption):
+                self.run_clip(placement={
+                    'fragments': [{'text': '你好世畀', 'offsets': {'from': 0, 'to': 5000},
+                                   'tokens': [{'text': '你好世', 'p': .99}, {'text': '畀', 'p': .1}]}],
+                    'translations': ['Xin chao'],
+                    'frames': [{'time': t, 'boxes': [{'text': value, 'box': [60, 190, 260, 205], 'confidence': .99}]}
+                               for t, value in ((.5, '你好世界'), (2, '你好世界'), (4, caption))],
+                    'sources': ['你好世畀'], 'positions': []})
+
+    def test_compensating_caption_insertion_and_deletion_veto_sparse_correction(self):
+        self.run_clip(placement={
+            'fragments': [{'text': '甲乙丙丁戊己庚辛', 'offsets': {'from': 0, 'to': 5000},
+                           'tokens': [{'text': '甲乙丙丁戊己庚', 'p': .99}, {'text': '辛', 'p': .1}]}],
+            'translations': ['Xin chao'],
+            'frames': [{'time': t, 'boxes': [{'text': caption, 'box': [60, 190, 260, 205], 'confidence': .99}]}
+                       for t, caption in ((.5, '甲乙丙丁戊己庚新'), (2, '甲乙丙丁戊己庚新'), (4, '啊甲乙丙丁戊己庚'))],
+            'sources': ['甲乙丙丁戊己庚辛'], 'positions': []})
+
+    def test_unrelated_or_low_confidence_ocr_does_not_veto_sparse_correction(self):
+        for caption, score, box in (
+                ('完全不同', .99, [60, 190, 260, 205]),
+                ('你们世畀', .89, [60, 190, 260, 205]),
+                ('你们世畀', .99, [60, 60, 260, 75])):
+            with self.subTest(caption=caption, score=score, box=box):
+                self.run_clip(placement={
+                    'fragments': [{'text': '你好世畀', 'offsets': {'from': 0, 'to': 5000},
+                                   'tokens': [{'text': '你好世', 'p': .99}, {'text': '畀', 'p': .1}]}],
+                    'translations': ['Xin chao'],
+                    'frames': [{'time': t, 'boxes': [{'text': '你好世界', 'box': [60, 190, 260, 205], 'confidence': .99}]}
+                               for t in (.5, 2)] + [{'time': 4, 'boxes': [{'text': caption, 'box': box, 'confidence': score}]}],
+                    'sources': ['你好世界'], 'positions': []})
+
     def test_sparse_missing_or_unusable_confidence_and_single_observation_keep_asr(self):
         for tokens, score, times in (
                 ([{'text': '你好世', 'p': .99}, {'text': '畀', 'p': .1}], .99, (1,)),

@@ -498,7 +498,7 @@ def reconcile_unclear_speech(fragments, frames, height, regions):
         uncertain = [i for i, p in enumerate(confidence) if p < .3 and '\u4e00' <= text[i] <= '\u9fff']
         start, end = fragment['offsets']['from'] / 1000, fragment['offsets']['to'] / 1000
         # Contradictory observations never justify rewriting clear speech.
-        disagreements = {}
+        disagreement = False
         for frame in frames.within(start, end):
             for item in frame['boxes']:
                 candidate = item['text'].strip()
@@ -509,11 +509,11 @@ def reconcile_unclear_speech(fragments, frames, height, regions):
                 matcher = SequenceMatcher(None, text, candidate, autojunk=False)
                 if matcher.ratio() < .65:
                     continue
-                affected = [i for tag, a, b, _, _ in matcher.get_opcodes() if tag != 'equal' for i in range(a, b)]
-                if ((len(affected) >= 2 and not all(i in uncertain for i in affected))
-                        or any(.3 <= confidence[i] < .7 for i in affected)):
-                    disagreements.setdefault(candidate, set()).add(float(frame['time']))
-        if any(len(times) >= 2 for times in disagreements.values()):
+                for tag, a, b, c, d in matcher.get_opcodes():
+                    if tag != 'equal' and (tag != 'replace' or b - a != d - c
+                                           or any(i not in uncertain for i in range(a, b))):
+                        disagreement = True
+        if disagreement:
             print(f'ASR fallback: lời thoại và OCR bất đồng tại {start:.2f}–{end:.2f}s', file=sys.stderr)
             continue
         if not uncertain:
