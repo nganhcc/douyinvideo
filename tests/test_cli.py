@@ -62,7 +62,7 @@ class SuccessTests(unittest.TestCase):
             root = Path(directory)
             video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
             model.touch()
-            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'anullsrc=r=22050:cl=mono', '-t', '8', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'anullsrc=r=22050:cl=mono', '-t', '6.3', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
             fake_bin = root / 'bin'
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
@@ -91,10 +91,12 @@ class SuccessTests(unittest.TestCase):
             self.assertIn('Ba', result.stdout)
             decoded = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(output), '-vn', '-ac', '1', '-ar', '22050', '-f', 'f32le', '-'], check=True, capture_output=True).stdout
             samples = numpy.frombuffer(decoded, dtype='<f4')
-            for second in (0.5, 1.7, 5.5):
+            # The last sentence fits only if the preferred 0.2 s delay is relaxed.
+            # Check near its end as well as its start, to catch truncation.
+            for second in (0.5, 1.7, 5.5, 6.1):
                 self.assertGreater(numpy.max(numpy.abs(samples[int(second*22050):int((second+.1)*22050)])), .01)
             self.assertLess(numpy.max(numpy.abs(samples[int(3*22050):int(4*22050)])), .01)
-            self.assertAlmostEqual(float(__import__('json').loads(subprocess.check_output(['ffprobe', '-v', 'error', '-show_format', '-of', 'json', str(output)]))['format']['duration']), 8, delta=.1)
+            self.assertAlmostEqual(float(__import__('json').loads(subprocess.check_output(['ffprobe', '-v', 'error', '-show_format', '-of', 'json', str(output)]))['format']['duration']), 6.3, delta=.1)
 
     def test_local_pipeline_produces_decodable_video(self):
         try:

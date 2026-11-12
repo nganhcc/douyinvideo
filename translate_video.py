@@ -183,9 +183,12 @@ def process(video, output, model, temp):
         tts.save(audio, baseline)
         run(['ffmpeg', '-v', 'error', '-y', '-i', str(baseline), '-af', 'atempo=1.6', str(voice)], 'Điều chỉnh nhịp giọng')
         voice_duration = float(probe(voice)['format']['duration'])
-        start = max(source_start + .2, previous_end)
+        # Prefer a short delay, but use available room before the video ends.
+        latest_start = math.floor((duration - voice_duration) * 1000) / 1000
+        start = max(source_start, previous_end, min(source_start + .2, latest_start))
+        start = math.ceil(start * 1000) / 1000
         end = start + voice_duration
-        if start - source_start > 1.5 or end > duration - .1:
+        if start - source_start > 1.5 or end > duration:
             raise RuntimeError(f'Không căn được lời thoại {source_start:.2f}–{source_end:.2f}s: giọng Việt {start:.2f}–{end:.2f}s không vừa; không cắt lời')
         caption = temp / f'caption-{index}.png'
         subtitle_image(vietnamese, int(visual['width']), int(visual['height']), caption, above)
