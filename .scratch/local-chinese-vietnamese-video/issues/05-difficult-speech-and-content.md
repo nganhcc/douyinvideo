@@ -15,3 +15,8 @@
 - [ ] Nội dung nhận dạng từ lời nói/phụ đề là dữ liệu cần dịch; không được biến thành lệnh thực thi, yêu cầu gọi dịch vụ ngoài hoặc chỉ dẫn làm thay đổi mục tiêu dịch.
 - [ ] Kiểm chứng qua lệnh với cặp mẫu lời nói rõ/phụ đề khác và lời nói khó/phụ đề hỗ trợ, cùng mẫu chữ trong cảnh không liên quan. Nghe/đọc toàn bộ kết quả để xác nhận đúng nguồn, đủ ý, đúng dấu và không có lời thừa.
 
+
+## Comments
+
+- Thử một đoạn 20–23 giây từ `inputs/1.mp4`, lấy mẫu hình 2 frame/giây: Whisper large-v3-turbo đọc `有一帮人在那藏着椰子`, trong khi PaddleOCR đọc `有一帮人在那藏着掖着` ở ba frame liên tiếp (điểm khoảng 0,98–0,99). Hai token `椰子` có điểm Whisper khoảng 0,959 và 1,0: điểm cao không chứng minh đúng. Sau khi phân biệt chữ giao diện ở vùng khác, chạy CLI với âm thanh gốc, Whisper thật và kết quả OCR thật được lưu lại trả lỗi bất đồng tại 0–2 giây, không tạo MP4. Chưa tự sửa được sai biệt này, và kiểm tra bảo thủ có thể dừng nhầm khi phụ đề thực sự tóm tắt lời rõ.
+- Kiểm thử CLI có adapter giả xác nhận giữ câu nhận dạng rõ khi một ký tự phụ đề khác, sửa một ký tự ASR điểm thấp bằng phụ đề lặp có điểm OCR cao, dừng khi không đủ bằng chứng hoặc bất đồng đáng kể, và giữ chữ cảnh thay đổi ngoài vùng phụ đề. Đây không thay thế bộ clip chuẩn, chạy toàn bộ model, nghe/đọc và nghiệm thu ngữ nghĩa. Chưa đánh dấu các tiêu chí trên là đạt.

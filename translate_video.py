@@ -207,6 +207,11 @@ def locate_subtitles(video, segments, duration, visual, temp):
             region['top'] = min(region['top'], y1)
             region['items'].append((time, y1, text, match, outside))
     matches = []
+    # Other regions remain collision obstacles even when they are not subtitles.
+    # Ignore changing scene text only when speech-correlated captions are found
+    # in a separate supported region.
+    has_supported_region = any(any(item[3] and not item[4] for item in region['items'])
+                               for region in regions)
     for region in regions:
         items = region['items']
         times = {item[0] for item in items}
@@ -216,6 +221,8 @@ def locate_subtitles(video, segments, duration, visual, temp):
                 raise RuntimeError('Chữ trùng lời thoại nhưng không đổi theo thời gian; chưa xác định được phụ đề gốc')
             continue  # unchanged unrelated scene text
         if any(item[4] for item in items):
+            if has_supported_region and not any(item[3] for item in items):
+                continue
             raise RuntimeError('Chữ Trung thay đổi ở vùng chưa hỗ trợ xác định phụ đề gốc')
         if len(times) < 2 or not any(item[3] for item in items):
             raise RuntimeError('Không đủ bằng chứng xác định vùng phụ đề gốc an toàn')
@@ -223,6 +230,67 @@ def locate_subtitles(video, segments, duration, visual, temp):
     if not matches:
         return [], frames
     return matches, frames
+
+
+
+def reconcile_unclear_speech(fragments, frames, height, regions):
+    # Only correct characters whose own ASR token has low probability. A repeated,
+    # temporally aligned caption must agree everywhere else; OCR alone is not speech.
+    for fragment in fragments:
+        tokens = [t for t in fragment.get('tokens', []) if isinstance(t.get('text'), str)
+                  and not re.fullmatch(r'\[_[^]]+\]', t['text']) and isinstance(t.get('p'), (int, float))]
+        text = fragment['text'].strip()
+        if not fragment.get('tokens'):
+            continue
+        if not tokens or ''.join(t['text'] for t in tokens).strip() != text:
+            start, end = fragment['offsets']['from'] / 1000, fragment['offsets']['to'] / 1000
+            raise RuntimeError(f'Không đối chiếu được độ tin cậy lời thoại {start:.2f}–{end:.2f}s')
+        confidence = [t['p'] for t in tokens for _ in t['text']]
+        leading = len(''.join(t['text'] for t in tokens)) - len(''.join(t['text'] for t in tokens).lstrip())
+        confidence = confidence[leading:leading + len(text)]
+        uncertain = [i for i, p in enumerate(confidence) if p < .3 and '\u4e00' <= text[i] <= '\u9fff']
+        start, end = fragment['offsets']['from'] / 1000, fragment['offsets']['to'] / 1000
+        # A confidently read caption can contradict even a moderately probable ASR
+        # token. This is a warning to stop, not permission to rewrite clear speech.
+        disagreements = {}
+        for frame in frames:
+            if not start <= float(frame['time']) <= end:
+                continue
+            for item in frame['boxes']:
+                candidate = item['text'].strip()
+                if (not any(t == float(frame['time']) and abs(item['box'][1] - top) <= height * .04 for t, top, *_ in regions)
+                        or not isinstance(item.get('confidence'), (int, float)) or item['confidence'] < .9):
+                    continue
+                matcher = SequenceMatcher(None, text, candidate, autojunk=False)
+                if matcher.ratio() < .65:
+                    continue
+                affected = [i for tag, a, b, _, _ in matcher.get_opcodes() if tag != 'equal' for i in range(a, b)]
+                if len(affected) >= 2 or any(.3 <= confidence[i] < .7 for i in affected):
+                    disagreements.setdefault(candidate, set()).add(float(frame['time']))
+        if any(len(times) >= 2 for times in disagreements.values()):
+            raise RuntimeError(f'Lời thoại và phụ đề gốc bất đồng tại {start:.2f}–{end:.2f}s, không đủ căn cứ chọn nội dung')
+        if not uncertain:
+            continue
+        candidates = {}
+        for frame in frames:
+            if not start <= float(frame['time']) <= end:
+                continue
+            for item in frame['boxes']:
+                candidate = item['text'].strip()
+                x1, y1, x2, y2 = item['box']
+                if (not any(t == float(frame['time']) and abs(y1 - top) <= height * .04 for t, top, *_ in regions) or len(candidate) != len(text)
+                        or not isinstance(item.get('confidence'), (int, float)) or item['confidence'] < .9):
+                    continue
+                differences = [i for i, (a, b) in enumerate(zip(text, candidate)) if a != b]
+                if set(differences) <= set(uncertain) and len(differences) <= len(text) // 4:
+                    candidates.setdefault((candidate, y1), set()).add(float(frame['time']))
+        supported = {candidate for (candidate, y), times in candidates.items()
+                     if len(times) >= 2 and any(
+                         not any(item['text'].strip() == candidate and abs(item['box'][1] - y) <= height * .04
+                                 for item in frame['boxes']) for frame in frames)}
+        if len(supported) != 1:
+            raise RuntimeError(f'Không đủ căn cứ cho lời thoại {start:.2f}–{end:.2f}s')
+        fragment['text'] = supported.pop()
 
 
 def process(video, output, model, temp):
@@ -239,11 +307,13 @@ def process(video, output, model, temp):
     source = temp / 'source.wav'
     run(['ffmpeg', '-v', 'error', '-y', '-i', str(video), '-vn', '-ar', '16000', '-ac', '1', str(source)], 'Tách âm thanh')
     prefix = temp / 'speech'
-    run(['whisper-cli', '-m', str(model), '-l', 'zh', '-oj', '-of', str(prefix), str(source)], 'Nhận dạng tiếng Trung')
+    run(['whisper-cli', '-m', str(model), '-l', 'zh', '-ojf', '-of', str(prefix), str(source)], 'Nhận dạng tiếng Trung')
     data = json.loads(prefix.with_suffix('.json').read_text())
     fragments = [s for s in data.get('transcription', []) if s.get('text', '').strip()]
     if not fragments:
         raise RuntimeError('Không nhận dạng được lời thoại tiếng Trung')
+    subtitle_regions, ocr_frames = locate_subtitles(video, fragments, duration, visual, temp)
+    reconcile_unclear_speech(fragments, ocr_frames, int(visual['height']), subtitle_regions)
     segments = []
     for index, fragment in enumerate(fragments):
         start, end = fragment['offsets']['from'], fragment['offsets']['to']
@@ -269,7 +339,6 @@ def process(video, output, model, temp):
     tts = Vieneu(mode='v3turbo', backend='onnx', device='cpu', precision='fp32', threads=5)
     tts.get_preset_voice('Mai Anh')
 
-    subtitle_regions, ocr_frames = locate_subtitles(video, segments, duration, visual, temp)
     clips = []
     previous_end = 0.0
     for index, (segment, vietnamese) in enumerate(zip(segments, translations)):
