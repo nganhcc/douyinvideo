@@ -1,6 +1,6 @@
 # Định vị phụ đề ước lượng để ưu tiên tốc độ
 
-Ngày: 2026-11-12. Trạng thái: đã chốt hướng thiết kế qua trao đổi; chưa triển khai. Tài liệu này thay các phương án quét mỗi hai giây và bỏ hoàn toàn OCR định vị đã được thảo luận trước đó.
+Ngày: 2026-11-12. Trạng thái: đã triển khai trong [tính năng OCR thưa](../sparse-subtitle-ocr/spec.md); xem [review và xác minh](../sparse-subtitle-ocr/review.md). Tài liệu này thay các phương án quét mỗi hai giây và bỏ hoàn toàn OCR định vị đã được thảo luận trước đó.
 
 ## Hướng đã chọn
 

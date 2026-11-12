@@ -2,6 +2,9 @@
 
 Status: ready-for-agent
 
+Resolution: completed
+Completed: 2026-11-12
+
 ## Kết quả cần có
 
 Lệnh dịch hiện tại dùng OCR hai mẫu đầu lời thoại và một mẫu mỗi30giây để ước lượng vị trí phụ đề. Các câu Việt dùng vị trí đã biết, không cần OCR riêng cho mỗi câu. OCR nội dung chỉ lấy thêm tối đa ba frame trên toàn video; nếu chưa đủ căn cứ thì dùng ASR. Giữ Qwen3 8B, Mai Anh1,6× và xử lý local.
@@ -68,3 +71,8 @@ Các thay đổi cùng luồng OCR được tích hợp tuần tự trên nhánh
 - Giải mã MP4, kiểm tra thời lượng/âm thanh và ảnh quanh mốc đổi vị trí. Đối chiếu lời thoại/bản dịch trên các đoạn OCR đã hỗ trợ; không coi MP4 giải mã được là đã nghiệm thu toàn bộ nội dung.
 - Sau video50giây, thử lịch mẫu/giới hạn trên video khoảng300giây; nếu chưa có fixture thực đại diện thì ghi rõ chưa chứng minh workload đó, không tự đóng ticket07 cũ.
 - Hoàn tất hạng mục khi CLI dùng đúng lịch/ngân sách, fallback đúng lựa chọn, các kiểm thử liên quan đạt và có số đo video thật cùng hạn chế được ghi lại. Nếu video thật thất bại ở phần khác, báo riêng và chưa tuyên bố toàn luồng hoàn tất.
+
+## Hoàn tất integration
+
+- 2026-11-12: Bốn ticket triển khai đã tích hợp; review hai trục hoàn tất, finding P2 sửa tại `01fc98e` và reviewer xác minh lại. Xem [review](review.md).
+- Kiểm chứng video thật: 6 mẫu OCR, 49,306 giây OCR và 145,763 giây toàn luồng; file giải mã được, ảnh/âm thanh được kiểm tra theo báo cáo. Không thay Qwen3:8b hoặc Mai Anh 1,6×. Giới hạn kiểm chứng nội dung và video thực 300 giây vẫn được giữ; không đóng các ticket gốc.
