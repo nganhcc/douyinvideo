@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SubtitleCommandTests(unittest.TestCase):
-    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False, unclear=False, unresolved=False, clear_difference=False, disagreement=False, moving=False, size=None, changing_scene=False, strong_disagreement=False):
+    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False, unclear=False, unresolved=False, clear_difference=False, disagreement=False, moving=False, size=None, changing_scene=False, strong_disagreement=False, low_multi=False):
         try:
             import PIL  # noqa
             import numpy  # noqa
@@ -37,6 +37,8 @@ class SubtitleCommandTests(unittest.TestCase):
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
             whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'你好世界','offsets':{'from':500,'to':2500}}]}))\n")
+            if low_multi:
+                whisper.write_text(whisper.read_text().replace("'text':'你好世界'", "'text':'今天给大家推荐你的网站','tokens':[{'text':'今天给大家推荐','p':0.99},{'text':'你的','p':0.25},{'text':'网站','p':0.99}]"))
             if strong_disagreement:
                 whisper.write_text(whisper.read_text().replace("'text':'你好世界'", "'text':'有一帮人在那藏着椰子','tokens':[{'text':'有一帮人在那藏着椰子','p':0.99}]"))
             if unclear or unresolved or clear_difference or disagreement:
@@ -50,6 +52,8 @@ class SubtitleCommandTests(unittest.TestCase):
             # OCR adapter is a substitute for the local model, and reports the two marked regions.
             ocr = root / 'ocr.py'
             ocr.write_text("import json,sys\njson.dump([{'time':0.0,'boxes':[{'text':'广告','box':[20,60,110,75]}]},{'time':1.0,'boxes':[{'text':'广告','box':[20,60,110,75]},{'text':'你好世界','box':[60,190,260,205],'confidence':0.99}]},{'time':2.0,'boxes':[{'text':'广告','box':[20,60,110,75]},{'text':'你好世界','box':[60,190,260,205],'confidence':0.99}]},{'time':3.0,'boxes':[{'text':'广告','box':[20,60,110,75]}]}],sys.stdout)\n")
+            if low_multi:
+                ocr.write_text(ocr.read_text().replace('你好世界', '今天给大家推荐一个网站'))
             if strong_disagreement:
                 ocr.write_text(ocr.read_text().replace('你好世界', '有一帮人在那藏着掖着'))
             if changing_scene:
@@ -97,6 +101,8 @@ class SubtitleCommandTests(unittest.TestCase):
                 self.assertIn('lời thoại' if unresolved or disagreement or strong_disagreement else 'bản dịch' if han_translation else 'phụ đề gốc', result.stderr.lower())
                 return
             self.assertEqual(result.returncode, 0, result.stderr)
+            if low_multi:
+                self.assertIn('今天给大家推荐一个网站 | Việt', result.stdout)
             if clear_difference:
                 self.assertIn('你好世畀 | Việt', result.stdout)
             if unclear:
@@ -162,6 +168,9 @@ class SubtitleCommandTests(unittest.TestCase):
 
     def test_clear_speech_is_not_replaced_by_different_subtitle(self):
         self.run_clip(clear_difference=True)
+
+    def test_subtitle_can_correct_two_characters_in_one_uncertain_token(self):
+        self.run_clip(low_multi=True)
 
     def test_high_confidence_is_not_proof_when_multiple_characters_disagree(self):
         self.run_clip(strong_disagreement=True)
