@@ -11,8 +11,18 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class FakeOllamaHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"models":[{"name":"qwen3:8b"}]}')
+
+    def log_message(self, *args):
+        pass
+
+
 class SubtitleCommandTests(unittest.TestCase):
-    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False, unclear=False, unresolved=False, clear_difference=False, disagreement=False, moving=False, size=None, changing_scene=False, strong_disagreement=False, low_multi=False):
+    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False, unclear=False, unresolved=False, clear_difference=False, disagreement=False, moving=False, size=None, changing_scene=False, strong_disagreement=False, low_multi=False, streamed=False, silent_hallucination=False, quiet_unclear=False, zero_hallucination=False, leading_silence=False):
         try:
             import PIL  # noqa
             import numpy  # noqa
@@ -32,11 +42,17 @@ class SubtitleCommandTests(unittest.TestCase):
             filter_graph = 'null' if complex_clear or size else "drawbox=x=60:y=190:w=200:h=15:color=white:t=fill:enable='between(t,0.5,2.5)',drawbox=x=20:y=60:w=90:h=15:color=blue:t=fill"
             if moving:
                 filter_graph = "drawbox=x=60:y=190:w=200:h=12:color=white:t=fill:enable='between(t,0.5,2.5)',drawbox=x=60:y=205:w=200:h=12:color=white:t=fill:enable='between(t,0.5,2.5)',drawbox=x=60:y=150:w=200:h=12:color=white:t=fill:enable='between(t,3,4.5)',drawbox=x=60:y=165:w=200:h=12:color=white:t=fill:enable='between(t,3,4.5)'"
-            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', background, '-f', 'lavfi', '-i', 'anullsrc=r=22050:cl=mono', '-vf', filter_graph, '-t', '5', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', background, '-f', 'lavfi', '-i', ('sine=frequency=1000:sample_rate=22050,volume=0.01,volume=0:enable=\'gte(t,3)\'' if silent_hallucination or zero_hallucination else 'sine=frequency=1000:sample_rate=22050,volume=0.01,volume=0:enable=\'lt(t,2)\'' if leading_silence else 'sine=frequency=1000:sample_rate=22050,volume=0.01'), '-vf', filter_graph, '-t', '5', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
             fake_bin = root / 'bin'
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
             whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'你好世界','offsets':{'from':500,'to':2500}}]}))\n")
+            if silent_hallucination or quiet_unclear or zero_hallucination:
+                whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'你好世界','offsets':{'from':500,'to':2500}},{'text':'字','tokens':[{'text':'字','p':0.1}],'offsets':{'from':4000,'to':4800}}]}))\n")
+            if leading_silence:
+                whisper.write_text(whisper.read_text().replace("'from':500", "'from':0"))
+            if zero_hallucination:
+                whisper.write_text(whisper.read_text().replace("'to':4800", "'to':4000"))
             if low_multi:
                 whisper.write_text(whisper.read_text().replace("'text':'你好世界'", "'text':'今天给大家推荐你的网站','tokens':[{'text':'今天给大家推荐','p':0.99},{'text':'你的','p':0.25},{'text':'网站','p':0.99}]"))
             if strong_disagreement:
@@ -83,7 +99,10 @@ class SubtitleCommandTests(unittest.TestCase):
             if moving:
                 whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'你好世界。','offsets':{'from':500,'to':1500}},{'text':'再见朋友。','offsets':{'from':3000,'to':4000}}]}))\n")
                 ocr.write_text("import json; print(json.dumps([{'time':t,'boxes':([{'text':'你好世界','box':[60,190,260,202]},{'text':'你好世界','box':[60,205,260,217]}] if t in (1,2) else [{'text':'再见朋友','box':[60,150,260,162]},{'text':'再见朋友','box':[60,165,260,177]}] if t in (3,4) else [])} for t in range(5)]))")
-            class Handler(BaseHTTPRequestHandler):
+            if streamed:
+                original = ocr.read_text()
+                ocr.write_text("import contextlib,io,json,sys,pathlib\nout=io.StringIO()\nwith contextlib.redirect_stdout(out):\n" + ''.join(' ' + line + '\n' for line in original.splitlines()) + "frames=json.loads(out.getvalue())\np=pathlib.Path(sys.argv[3])/'ocr-frames.jsonl'\np.write_text(''.join(json.dumps(frame,ensure_ascii=False)+'\\n' for frame in frames))\nprint(json.dumps({'jsonl':str(p),'count':len(frames)}))\n")
+            class Handler(FakeOllamaHandler):
                 def do_POST(self):
                     self.rfile.read(int(self.headers['Content-Length']))
                     self.send_response(200); self.end_headers(); self.wfile.write(json.dumps({"message":{"content":json.dumps([{"id":1,"translation":"Xin 你好" if han_translation else "Xin chao"}] + ([{"id":2,"translation":"Tam biet"}] if moving else []))}}).encode())
@@ -95,12 +114,18 @@ class SubtitleCommandTests(unittest.TestCase):
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
             finally:
                 server.shutdown(); server.server_close()
-            if unmatched or overlap or static or han_translation or empty or no_boxes or near or high or unknown or unresolved or disagreement or strong_disagreement:
+            if unmatched or overlap or static or han_translation or empty or no_boxes or near or high or unknown or unresolved or disagreement or strong_disagreement or quiet_unclear:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(output.exists())
-                self.assertIn('lời thoại' if unresolved or disagreement or strong_disagreement else 'bản dịch' if han_translation else 'phụ đề gốc', result.stderr.lower())
+                self.assertIn('lời thoại' if unresolved or disagreement or strong_disagreement or quiet_unclear else 'bản dịch' if han_translation else 'phụ đề gốc', result.stderr.lower())
                 return
             self.assertEqual(result.returncode, 0, result.stderr)
+            if leading_silence:
+                import re
+                match = re.search(r'Việt ([0-9.]+)–', result.stdout)
+                self.assertIsNotNone(match)
+                self.assertGreaterEqual(float(match.group(1)), 1.8)
+                return
             if low_multi:
                 self.assertIn('今天给大家推荐一个网站 | Việt', result.stdout)
             if clear_difference:
@@ -153,6 +178,21 @@ class SubtitleCommandTests(unittest.TestCase):
         for size in ((240, 320), (320, 240), (240, 240)):
             with self.subTest(size=size):
                 self.run_clip(size=size)
+
+    def test_uncertain_speech_with_quiet_nonzero_audio_is_not_discarded(self):
+        self.run_clip(quiet_unclear=True)
+
+    def test_narration_does_not_start_during_long_exact_silence(self):
+        self.run_clip(leading_silence=True)
+
+    def test_zero_duration_asr_in_digital_silence_is_not_narrated(self):
+        self.run_clip(zero_hallucination=True)
+
+    def test_asr_text_in_exact_digital_silence_is_not_narrated(self):
+        self.run_clip(silent_hallucination=True)
+
+    def test_streamed_ocr_retains_subtitle_and_scene_text(self):
+        self.run_clip(streamed=True)
 
     def test_original_subtitle_region_can_change_between_sections(self):
         self.run_clip(moving=True)

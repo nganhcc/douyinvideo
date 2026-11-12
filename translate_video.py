@@ -8,11 +8,14 @@ import math
 import os
 import re
 import signal
+import shutil
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import urllib.request
+import wave
 import urllib.error
 
 ROOT = Path(__file__).resolve().parent
@@ -95,7 +98,7 @@ def translate(segments):
             body = json.dumps(payload).encode()
             request = urllib.request.Request(f'http://127.0.0.1:{port}/api/chat', data=body, headers={'Content-Type': 'application/json'})
             try:
-                with urllib.request.urlopen(request, timeout=600) as response:
+                with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=600) as response:
                     previous_answer = json.load(response)['message']['content'].strip()
                     result = json.loads(previous_answer, object_pairs_hook=unique_json_object)
                 if isinstance(result, dict):
@@ -214,6 +217,43 @@ def subtitle_chunks(text, width, height, temp, index, above):
     return chunks
 
 
+class OCRFrames:
+    """Indexed OCR records on disk, including one record per timestamp."""
+    def __init__(self, path):
+        self.db = sqlite3.connect(path)
+        self.db.execute('CREATE TABLE frames (time REAL, data TEXT)')
+        self.count = 0
+
+    def append(self, frame):
+        self.db.execute('INSERT INTO frames VALUES (?, ?)', (float(frame['time']), json.dumps(frame, ensure_ascii=False)))
+        self.count += 1
+
+    def finish(self):
+        self.db.execute('CREATE INDEX frames_time ON frames(time)')
+        self.db.commit()
+
+    def __len__(self):
+        return self.count
+
+    def __iter__(self):
+        return self.within(float('-inf'), float('inf'))
+
+    def within(self, start, end):
+        for (data,) in self.db.execute('SELECT data FROM frames WHERE time >= ? AND time <= ? ORDER BY rowid', (start, end)):
+            yield json.loads(data)
+
+
+class OCRMatches:
+    def __init__(self, db):
+        self.db = db
+
+    def __iter__(self):
+        return self.within(float('-inf'), float('inf'))
+
+    def within(self, start, end):
+        return self.db.execute('SELECT time, top, text, matched, outside FROM matches WHERE time >= ? AND time <= ? ORDER BY rowid', (start, end))
+
+
 def locate_subtitles(video, segments, duration, visual, temp):
     # OCR is local and must be prepared before running the video command.
     command = os.environ.get('TTVIDEO_OCR_COMMAND')
@@ -222,11 +262,27 @@ def locate_subtitles(video, segments, duration, visual, temp):
     if not command and 'TTVIDEO_OCR_PYTHON' not in os.environ and not Path(default_ocr_python).is_file():
         raise RuntimeError('Thiếu môi trường OCR; chạy ./scripts/setup_ocr.sh')
     executable = [ocr_python, command] if command else [ocr_python, str(ROOT / 'subtitle_ocr.py')]
-    timeout = float(os.environ.get('TTVIDEO_OCR_TIMEOUT', str(min(43200, max(600, duration * 120)))))
-    if not math.isfinite(timeout) or not 0 < timeout <= 43200:
-        raise RuntimeError('TTVIDEO_OCR_TIMEOUT phải lớn hơn 0 và không quá 43200 giây')
+    timeout = float(os.environ.get('TTVIDEO_OCR_TIMEOUT', str(min(172800, max(600, duration * 360)))))
+    if not math.isfinite(timeout) or not 0 < timeout <= 172800:
+        raise RuntimeError('TTVIDEO_OCR_TIMEOUT phải lớn hơn 0 và không quá 172800 giây')
     result = run(executable + [str(video), str(duration), str(temp)], 'Định vị phụ đề gốc', timeout=timeout, attempts=1)
-    frames = json.loads(result.stdout)
+    result_data = json.loads(result.stdout)
+    frames = OCRFrames(temp / 'ocr.sqlite')
+    if isinstance(result_data, dict):
+        path = temp / 'ocr-frames.jsonl'
+        count = result_data.get('count')
+        if result_data.get('jsonl') != str(path) or type(count) is not int or count <= 0 or not path.is_file():
+            raise RuntimeError('Không đủ bằng chứng OCR để xác định phụ đề gốc hoặc vùng chữ an toàn')
+        with path.open(encoding='utf-8') as source:
+            for line in source:
+                frames.append(json.loads(line))
+        if len(frames) != count:
+            raise RuntimeError('Số frame OCR không khớp kết quả')
+        path.unlink()
+    else:
+        for frame in result_data:
+            frames.append(frame)
+    frames.finish()
     if not frames or (not any(frame.get('boxes') for frame in frames) and not all(frame.get('blank') is True or frame.get('detector_checked') is True for frame in frames)):
         raise RuntimeError('Không đủ bằng chứng OCR để xác định phụ đề gốc hoặc vùng chữ an toàn')
     if any(frame.get('unrecognized') for frame in frames):
@@ -234,6 +290,8 @@ def locate_subtitles(video, segments, duration, visual, temp):
     width, height = int(visual['width']), int(visual['height'])
     chinese = lambda text: ''.join(c for c in text if '\u4e00' <= c <= '\u9fff')
     regions = []
+    db = frames.db
+    db.execute('CREATE TABLE region_items (region INTEGER, time REAL, text TEXT, matched INTEGER, outside INTEGER)')
     for frame in frames:
         time = float(frame['time'])
         speech = chinese(''.join(s['text'] for s in segments if s['offsets']['from'] / 1000 - 1 <= time <= s['offsets']['to'] / 1000 + 1))
@@ -247,34 +305,31 @@ def locate_subtitles(video, segments, duration, visual, temp):
             match = common >= 2 and common / len(text) >= .5
             region = next((r for r in regions if abs(r['top'] - y1) <= height * .04), None)
             if region is None:
-                region = {'top': y1, 'items': []}
+                region = {'top': y1, 'id': len(regions)}
                 regions.append(region)
             region['top'] = min(region['top'], y1)
-            region['items'].append((time, y1, text, match, outside))
-    matches = []
-    # Other regions remain collision obstacles even when they are not subtitles.
-    # Ignore changing scene text only when speech-correlated captions are found
-    # in a separate supported region.
-    has_supported_region = any(any(item[3] and not item[4] for item in region['items'])
-                               for region in regions)
+            db.execute('INSERT INTO region_items VALUES (?, ?, ?, ?, ?)', (region['id'], time, text, match, outside))
+    db.execute('CREATE INDEX region_id ON region_items(region)')
+    db.execute('CREATE TABLE matches (time REAL, top INTEGER, text TEXT, matched INTEGER, outside INTEGER)')
+    has_supported_region = db.execute('SELECT EXISTS(SELECT 1 FROM region_items WHERE matched AND NOT outside)').fetchone()[0]
     for region in regions:
-        items = region['items']
-        times = {item[0] for item in items}
-        texts = {item[2] for item in items}
-        if len(times) == len(frames) and len(texts) == 1:
-            if any(item[3] for item in items):
+        rid = region['id']
+        times, texts, matched, outside = db.execute(
+            'SELECT count(DISTINCT time), count(DISTINCT text), max(matched), max(outside) FROM region_items WHERE region = ?', (rid,)).fetchone()
+        if times == len(frames) and texts == 1:
+            if matched:
                 raise RuntimeError('Chữ trùng lời thoại nhưng không đổi theo thời gian; chưa xác định được phụ đề gốc')
-            continue  # unchanged unrelated scene text
-        if any(item[4] for item in items):
-            if has_supported_region and not any(item[3] for item in items):
+            continue
+        if outside:
+            if has_supported_region and not matched:
                 continue
             raise RuntimeError('Chữ Trung thay đổi ở vùng chưa hỗ trợ xác định phụ đề gốc')
-        if len(times) < 2 or not any(item[3] for item in items):
+        if times < 2 or not matched:
             raise RuntimeError('Không đủ bằng chứng xác định vùng phụ đề gốc an toàn')
-        matches.extend((item[0], region['top'], *item[2:]) for item in items if item[3])
-    if not matches:
-        return [], frames
-    return matches, frames
+        db.execute('INSERT INTO matches SELECT time, ?, text, matched, outside FROM region_items WHERE region = ? AND matched', (region['top'], rid))
+    db.execute('CREATE INDEX matches_time ON matches(time)')
+    db.commit()
+    return OCRMatches(db), frames
 
 
 
@@ -298,12 +353,10 @@ def reconcile_unclear_speech(fragments, frames, height, regions):
         # A confidently read caption can contradict even a moderately probable ASR
         # token. This is a warning to stop, not permission to rewrite clear speech.
         disagreements = {}
-        for frame in frames:
-            if not start <= float(frame['time']) <= end:
-                continue
+        for frame in frames.within(start, end):
             for item in frame['boxes']:
                 candidate = item['text'].strip()
-                if (not any(t == float(frame['time']) and abs(item['box'][1] - top) <= height * .04 for t, top, *_ in regions)
+                if (not any(t == float(frame['time']) and abs(item['box'][1] - top) <= height * .04 for t, top, *_ in regions.within(float(frame['time']), float(frame['time'])))
                         or not isinstance(item.get('confidence'), (int, float)) or item['confidence'] < .9):
                     continue
                 matcher = SequenceMatcher(None, text, candidate, autojunk=False)
@@ -318,13 +371,11 @@ def reconcile_unclear_speech(fragments, frames, height, regions):
         if not uncertain:
             continue
         candidates = {}
-        for frame in frames:
-            if not start <= float(frame['time']) <= end:
-                continue
+        for frame in frames.within(start, end):
             for item in frame['boxes']:
                 candidate = item['text'].strip()
                 x1, y1, x2, y2 = item['box']
-                if (not any(t == float(frame['time']) and abs(y1 - top) <= height * .04 for t, top, *_ in regions) or len(candidate) != len(text)
+                if (not any(t == float(frame['time']) and abs(y1 - top) <= height * .04 for t, top, *_ in regions.within(float(frame['time']), float(frame['time']))) or len(candidate) != len(text)
                         or not isinstance(item.get('confidence'), (int, float)) or item['confidence'] < .9):
                     continue
                 differences = [i for i, (a, b) in enumerate(zip(text, candidate)) if a != b]
@@ -339,6 +390,41 @@ def reconcile_unclear_speech(fragments, frames, height, regions):
         fragment['text'] = supported.pop()
 
 
+def remove_silent_asr_fragments(fragments, source):
+    # Only discard a segment if every PCM sample in the full interval is
+    # exactly zero. Any non-zero sample, however quiet, preserves the segment.
+    kept = []
+    with wave.open(str(source), 'rb') as audio:
+        rate, count = audio.getframerate(), audio.getnframes()
+        for fragment in fragments:
+            start = fragment['offsets']['from']
+            end = fragment['offsets']['to']
+            first, last = math.floor(start * rate / 1000), math.ceil(end * rate / 1000)
+            if start == end and 0 <= first < count:
+                first, last = max(0, first - rate // 2), min(count, last + rate // 2)
+            if first < 0 or last <= first or last > count:
+                kept.append(fragment)  # normal timestamp validation reports this
+                continue
+            audio.setpos(first)
+            remaining = last - first
+            silent = True
+            while remaining:
+                amount = min(remaining, 32768)
+                data = audio.readframes(amount)
+                if any(data):
+                    silent = False
+                    frame_bytes = audio.getsampwidth() * audio.getnchannels()
+                    offset = next(i for i in range(amount) if any(data[i * frame_bytes:(i + 1) * frame_bytes]))
+                    first_sound = last - remaining + offset
+                    if start < end and first_sound - first >= rate:
+                        fragment['offsets']['from'] = first_sound * 1000 // rate
+                    break
+                remaining -= amount
+            if not silent:
+                kept.append(fragment)
+    return kept
+
+
 def process(video, output, model, temp):
     info = probe(video)
     streams = info['streams']
@@ -350,12 +436,52 @@ def process(video, output, model, temp):
         raise RuntimeError('Thời lượng video không hợp lệ')
     if not model.is_file():
         raise RuntimeError(f'Thiếu model Whisper: {model}')
+    for executable in ('ffmpeg', 'ffprobe', 'whisper-cli'):
+        if not shutil.which(executable):
+            raise RuntimeError(f'Thiếu công cụ {executable}; cài đặt và kiểm tra PATH theo README')
+    encoders = run(['ffmpeg', '-encoders', '-hide_banner'], 'Kiểm tra codec FFmpeg').stdout
+    filters = run(['ffmpeg', '-filters', '-hide_banner'], 'Kiểm tra filter FFmpeg').stdout
+    for name in ('libx264', 'aac'):
+        if not re.search(r'^\s*[A-Z.]{6}\s+' + re.escape(name) + r'\s', encoders, re.MULTILINE):
+            raise RuntimeError(f'Thiếu encoder FFmpeg {name}; cài FFmpeg theo README')
+    for name in ('overlay', 'atempo', 'amix', 'alimiter', 'adelay', 'volume'):
+        if not re.search(r'^\s*[A-Z.]{2,3}\s+' + re.escape(name) + r'\s', filters, re.MULTILINE):
+            raise RuntimeError(f'Thiếu filter FFmpeg {name}; cài FFmpeg theo README')
+    font = Path(os.environ.get('TTVIDEO_FONT', '/System/Library/Fonts/Supplemental/Arial Bold.ttf'))
+    if not font.is_file():
+        raise RuntimeError(f'Thiếu font phụ đề: {font}; đặt TTVIDEO_FONT tới font TrueType hỗ trợ tiếng Việt')
+    if not os.environ.get('TTVIDEO_OCR_COMMAND'):
+        ocr_python = os.environ.get('TTVIDEO_OCR_PYTHON', str(ROOT / '.venv-ocr/bin/python'))
+        if not shutil.which(ocr_python):
+            raise RuntimeError('Thiếu môi trường OCR; chạy ./scripts/setup_ocr.sh')
+        ocr_models = Path(os.environ.get('TTVIDEO_OCR_MODELS', str(ROOT / '.models/paddleocr')))
+        required = ('inference.json', 'inference.pdiparams', 'inference.yml', 'config.json')
+        if not all((ocr_models / model_name / name).is_file() for model_name in ('PP-OCRv5_server_det', 'PP-OCRv5_server_rec') for name in required):
+            raise RuntimeError(f'Thiếu model PaddleOCR tại {ocr_models}; chạy ./scripts/setup_ocr.sh')
+    # Load the pinned voice offline in an isolated process before expensive ASR.
+    os.environ['HF_HUB_OFFLINE'] = '1'
+    os.environ['HF_HUB_DISABLE_TELEMETRY'] = '1'
+    os.environ.setdefault('HF_HUB_CACHE', str(ROOT / '.models' / 'hf-voice'))
+    voice_check = "from vieneu import Vieneu; v=Vieneu(mode='v3turbo', backend='onnx', device='cpu', precision='fp32', threads=5); v.get_preset_voice('Mai Anh')"
+    try:
+        run([sys.executable, '-c', voice_check], 'Kiểm tra model và giọng Mai Anh', attempts=1)
+    except RuntimeError as exc:
+        raise RuntimeError(f'{exc}; chuẩn bị cache model/tokenizer/codec và giọng Mai Anh theo README') from exc
+    try:
+        port = int(os.environ.get('TTVIDEO_OLLAMA_PORT', '11434'))
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f'http://127.0.0.1:{port}/api/tags', timeout=5) as response:
+            tags = json.load(response)
+        if not any(item.get('name') == 'qwen3:8b' or item.get('model') == 'qwen3:8b' for item in tags['models']):
+            raise ValueError('không có qwen3:8b')
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise RuntimeError(f'Thiếu Ollama hoặc model qwen3:8b local: {exc}; chuẩn bị model và chạy Ollama trên localhost theo README') from exc
     source = temp / 'source.wav'
     run(['ffmpeg', '-v', 'error', '-y', '-i', str(video), '-vn', '-ar', '16000', '-ac', '1', str(source)], 'Tách âm thanh')
     prefix = temp / 'speech'
     run(['whisper-cli', '-m', str(model), '-l', 'zh', '-ojf', '-of', str(prefix), str(source)], 'Nhận dạng tiếng Trung')
     data = json.loads(prefix.with_suffix('.json').read_text())
     fragments = [s for s in data.get('transcription', []) if s.get('text', '').strip()]
+    fragments = remove_silent_asr_fragments(fragments, source)
     if not fragments:
         raise RuntimeError('Không nhận dạng được lời thoại tiếng Trung')
     subtitle_regions, ocr_frames = locate_subtitles(video, fragments, duration, visual, temp)
@@ -390,7 +516,7 @@ def process(video, output, model, temp):
             raise RuntimeError(f'Timestamp lời thoại không hợp lệ: {source_start:.2f}–{source_end:.2f}s')
         # Render each cue as a distinct utterance. Its measured audio duration
         # gives an actual boundary between the words displayed and spoken.
-        nearby = [item for item in subtitle_regions if source_start - 1 <= item[0] <= source_end + 1]
+        nearby = list(subtitle_regions.within(source_start - 1, source_end + 1))
         active = [item for item in nearby if source_start <= item[0] <= source_end]
         relevant = active or nearby
         above = min((item[1] for item in relevant), default=None)
@@ -430,13 +556,12 @@ def process(video, output, model, temp):
                 bounds = caption_image.getbbox()
             if bounds:
                 left, top, right, bottom = bounds
-                for frame in ocr_frames:
-                    if cue_start - 1 <= float(frame['time']) <= cue_end + 1:
-                        for item in frame['boxes']:
-                            x1, y1, x2, y2 = item['box']
-                            margin = max(4, round(int(visual['height']) * .015))
-                            if left < x2 + margin and right > x1 - margin and top < y2 + margin and bottom > y1 - margin:
-                                raise RuntimeError(f'Không có vùng phụ đề gốc và chữ trong cảnh an toàn để đặt phụ đề Việt tại {cue_start:.2f}–{cue_end:.2f}s')
+                for frame in ocr_frames.within(cue_start - 1, cue_end + 1):
+                    for item in frame['boxes']:
+                        x1, y1, x2, y2 = item['box']
+                        margin = max(4, round(int(visual['height']) * .015))
+                        if left < x2 + margin and right > x1 - margin and top < y2 + margin and bottom > y1 - margin:
+                            raise RuntimeError(f'Không có vùng phụ đề gốc và chữ trong cảnh an toàn để đặt phụ đề Việt tại {cue_start:.2f}–{cue_end:.2f}s')
         for (voice, _), cue in zip(voices, cues):
             clips.append((voice, [cue], cue[1], cue[2]))
         previous_end = end

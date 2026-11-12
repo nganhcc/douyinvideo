@@ -12,6 +12,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class FakeOllamaHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"models":[{"name":"qwen3:8b"}]}')
+
+    def log_message(self, *args):
+        pass
+
+
 class CommandTests(unittest.TestCase):
     def test_missing_video_fails_without_publishing_output(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -88,6 +98,123 @@ class CommandTests(unittest.TestCase):
             time.sleep(2.1)
             self.assertFalse(marker.exists())
 
+    def test_missing_encoder_is_reported_before_speech_inference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
+            model.touch()
+            real_ffmpeg = subprocess.check_output(['which', 'ffmpeg'], text=True).strip()
+            subprocess.run([real_ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine', '-t', '1', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            (root / 'ffmpeg').write_text("#!/bin/sh\nif [ \"$1\" = -encoders ]; then exit 0; fi\nexec " + real_ffmpeg + " \"$@\"\n")
+            (root / 'ffmpeg').chmod(0o755)
+            marker = root / 'whisper-was-run'
+            (root / 'whisper-cli').write_text("#!/bin/sh\ntouch " + str(marker) + "\nexit 1\n")
+            (root / 'whisper-cli').chmod(0o755)
+            (root / 'vieneu.py').write_text("class Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): pass\n")
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OCR_COMMAND=str(root / 'unused.py'), PYTHONPATH=str(root))
+            result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('libx264', result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertFalse(output.exists())
+
+    def test_missing_whisper_tool_is_reported_before_voice_loading(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video, model = root / 'video.mp4', root / 'model.bin'
+            model.touch()
+            ffmpeg = subprocess.check_output(['which', 'ffmpeg'], text=True).strip()
+            ffprobe = subprocess.check_output(['which', 'ffprobe'], text=True).strip()
+            subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine', '-t', '1', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            (root / 'ffmpeg').symlink_to(ffmpeg)
+            (root / 'ffprobe').symlink_to(ffprobe)
+            (root / 'vieneu.py').write_text("raise RuntimeError('voice was loaded')\n")
+            env = dict(os.environ, PATH=str(root), TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OCR_COMMAND=str(root / 'unused.py'), PYTHONPATH=str(root))
+            result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video)], env=env, capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('whisper-cli', result.stderr)
+            self.assertNotIn('voice was loaded', result.stderr)
+
+    def test_missing_translation_model_is_reported_before_speech_inference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
+            model.touch()
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine', '-t', '1', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            marker = root / 'whisper-was-run'
+            whisper = root / 'whisper-cli'
+            whisper.write_text("#!/bin/sh\ntouch " + str(marker) + "\nexit 1\n")
+            whisper.chmod(0o755)
+            (root / 'vieneu.py').write_text("class Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): pass\n")
+            class Handler(FakeOllamaHandler):
+                def do_GET(self):
+                    self.send_response(200); self.end_headers(); self.wfile.write(b'{"models":[]}')
+                def log_message(self, *args): pass
+            server = HTTPServer(('127.0.0.1', 0), Handler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OCR_COMMAND=str(root / 'unused.py'), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root))
+            try:
+                result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True, timeout=10)
+            finally:
+                server.shutdown(); server.server_close()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('qwen3:8b', result.stderr.lower())
+            self.assertFalse(marker.exists())
+            self.assertFalse(output.exists())
+
+    def test_missing_voice_is_reported_before_speech_inference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
+            model.touch()
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine', '-t', '1', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            marker = root / 'whisper-was-run'
+            whisper = root / 'whisper-cli'
+            whisper.write_text("#!/bin/sh\ntouch " + str(marker) + "\nexit 1\n")
+            whisper.chmod(0o755)
+            (root / 'vieneu.py').write_text("class Vieneu:\n def __init__(self, **kw): raise FileNotFoundError('missing voice')\n")
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OCR_COMMAND=str(root / 'unused-ocr.py'), PYTHONPATH=str(root))
+            result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Mai Anh', result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertFalse(output.exists())
+
+    def test_missing_font_is_reported_before_inference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
+            model.touch()
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine', '-t', '1', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            marker = root / 'whisper-was-run'
+            whisper = root / 'whisper-cli'
+            whisper.write_text("#!/bin/sh\ntouch " + str(marker) + "\nexit 1\n")
+            whisper.chmod(0o755)
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OCR_COMMAND=str(root / 'unused-ocr.py'), TTVIDEO_FONT=str(root / 'missing.ttf'))
+            result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('font', result.stderr.lower())
+            self.assertFalse(marker.exists())
+            self.assertFalse(output.exists())
+
+    def test_missing_ocr_models_are_reported_before_inference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
+            model.touch()
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine', '-t', '1', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            marker = root / 'whisper-was-run'
+            whisper = root / 'whisper-cli'
+            whisper.write_text("#!/bin/sh\ntouch " + str(marker) + "\nexit 1\n")
+            whisper.chmod(0o755)
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OCR_PYTHON=sys.executable, TTVIDEO_OCR_MODELS=str(root / 'missing'))
+            env.pop('TTVIDEO_OCR_COMMAND', None)
+            result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('model PaddleOCR', result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertFalse(output.exists())
+
     def test_ocr_can_have_a_separate_longer_bounded_timeout(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -99,8 +226,14 @@ class CommandTests(unittest.TestCase):
             whisper.chmod(0o755)
             ocr = root / 'ocr.py'
             ocr.write_text("import time; time.sleep(0.5); print('[]')\n")
-            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OCR_COMMAND=str(ocr), TTVIDEO_STAGE_TIMEOUT='0.3', TTVIDEO_OCR_TIMEOUT='2')
-            result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True, timeout=10)
+            (root / 'vieneu.py').write_text("class Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): pass\n")
+            server = HTTPServer(('127.0.0.1', 0), FakeOllamaHandler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            env = dict(os.environ, PYTHONPATH=str(root), PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OCR_COMMAND=str(ocr), TTVIDEO_STAGE_TIMEOUT='0.3', TTVIDEO_OCR_TIMEOUT='2', TTVIDEO_OLLAMA_PORT=str(server.server_port))
+            try:
+                result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True, timeout=10)
+            finally:
+                server.shutdown(); server.server_close()
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('Không đủ bằng chứng OCR', result.stderr)
             self.assertFalse(output.exists())
@@ -131,7 +264,7 @@ class SuccessTests(unittest.TestCase):
             root = Path(directory)
             video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
             model.touch()
-            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'anullsrc=r=22050:cl=mono', '-t', '6.3', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=22050,volume=0.01', '-t', '6.3', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
             fake_bin = root / 'bin'
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
@@ -140,7 +273,7 @@ class SuccessTests(unittest.TestCase):
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
             ocr = root / 'ocr.py'
             ocr.write_text("import json; print(json.dumps([{'time':0.5,'blank':True,'boxes':[]},{'time':1.5,'blank':True,'boxes':[]}]))")
-            class Handler(BaseHTTPRequestHandler):
+            class Handler(FakeOllamaHandler):
                 calls = 0
                 def do_POST(self):
                     self.rfile.read(int(self.headers['Content-Length']))
@@ -155,7 +288,7 @@ class SuccessTests(unittest.TestCase):
                 def log_message(self, *args): pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            env = dict(os.environ, TTVIDEO_OCR_COMMAND=str(ocr), TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
+            env = dict(os.environ, TTVIDEO_OCR_COMMAND=str(ocr), TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], http_proxy='http://127.0.0.1:9', no_proxy='')
             try:
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
             finally:
@@ -185,7 +318,7 @@ class SuccessTests(unittest.TestCase):
             root = Path(directory)
             video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
             model.touch()
-            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'anullsrc=r=22050:cl=mono', '-t', '6.3', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=22050,volume=0.01', '-t', '6.3', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
             fake_bin = root / 'bin'
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
@@ -194,7 +327,7 @@ class SuccessTests(unittest.TestCase):
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
             ocr = root / 'ocr.py'
             ocr.write_text("import json; print(json.dumps([{'time':0.5,'blank':True,'boxes':[]},{'time':1.5,'blank':True,'boxes':[]}]))")
-            class Handler(BaseHTTPRequestHandler):
+            class Handler(FakeOllamaHandler):
                 calls = 0
                 def do_POST(self):
                     self.rfile.read(int(self.headers['Content-Length']))
@@ -237,7 +370,7 @@ class SuccessTests(unittest.TestCase):
             root = Path(directory)
             video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
             model.touch()
-            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'anullsrc=r=22050:cl=mono', '-t', '9.3', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=22050,volume=0.01', '-t', '9.3', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
             fake_bin = root / 'bin'
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
@@ -246,7 +379,7 @@ class SuccessTests(unittest.TestCase):
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
             ocr = root / 'ocr.py'
             ocr.write_text("import json; print(json.dumps([{'time':0.5,'blank':True,'boxes':[]},{'time':1.5,'blank':True,'boxes':[]}]))")
-            class Handler(BaseHTTPRequestHandler):
+            class Handler(FakeOllamaHandler):
                 calls = 0
                 def do_POST(self):
                     self.rfile.read(int(self.headers['Content-Length']))
@@ -289,7 +422,7 @@ class SuccessTests(unittest.TestCase):
             root = Path(directory)
             video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
             model.touch()
-            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'anullsrc=r=22050:cl=mono', '-t', '15', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=22050,volume=0.01', '-t', '15', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
             fake_bin = root / 'bin'
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
@@ -298,7 +431,7 @@ class SuccessTests(unittest.TestCase):
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
             ocr = root / 'ocr.py'
             ocr.write_text("import json; print(json.dumps([{'time':0.5,'blank':True,'boxes':[]},{'time':1.5,'blank':True,'boxes':[]}]))")
-            class Handler(BaseHTTPRequestHandler):
+            class Handler(FakeOllamaHandler):
                 calls = 0
                 def do_POST(self):
                     request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
@@ -338,7 +471,7 @@ class SuccessTests(unittest.TestCase):
             root = Path(directory)
             video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
             model.touch()
-            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'anullsrc=r=22050:cl=mono', '-t', '5', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=22050,volume=0.01', '-t', '5', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
             fake_bin = root / 'bin'
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
@@ -350,7 +483,7 @@ class SuccessTests(unittest.TestCase):
             voice_file.write_text(voice_file.read_text().replace(" def infer(self, text, **kw): return", " def infer(self, text, **kw):\n  import os, errno\n  p=os.environ.get('TTS_FAILURE_COUNTER')\n  if p and not os.path.exists(p):\n   open(p, 'w').write('failed once')\n   raise OSError(errno.EAGAIN, 'temporarily unavailable')\n  return"))
             ocr = root / 'ocr.py'
             ocr.write_text("import json,sys; json.dump([{'time':0.5,'blank':True,'boxes':[]},{'time':1.5,'blank':True,'boxes':[]}],sys.stdout)")
-            class Handler(BaseHTTPRequestHandler):
+            class Handler(FakeOllamaHandler):
                 def do_POST(self):
                     self.rfile.read(int(self.headers['Content-Length']))
                     payload = json.dumps({'message': {'content': json.dumps([{'id': 1, 'translation': 'Xin chao'}])}}).encode()
@@ -406,7 +539,7 @@ class SuccessTests(unittest.TestCase):
             root = Path(directory)
             video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
             model.touch()
-            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'anullsrc=r=22050:cl=mono', '-t', '5', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=22050,volume=0.01', '-t', '5', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
             fake_bin = root / 'bin'
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
@@ -415,7 +548,7 @@ class SuccessTests(unittest.TestCase):
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
             ocr = root / 'ocr.py'
             ocr.write_text("import json,sys; json.dump([{'time':0.5,'blank':True,'boxes':[]},{'time':1.5,'blank':True,'boxes':[]}],sys.stdout)")
-            class Handler(BaseHTTPRequestHandler):
+            class Handler(FakeOllamaHandler):
                 def do_POST(self):
                     self.rfile.read(int(self.headers['Content-Length']))
                     payload = json.dumps({'message': {'content': json.dumps([{'id': 1, 'translation': 'Xin chao moi nguoi chung ta se cung nhau di dao trong cong vien va ngam nhung bong hoa rat dep vao buoi sang'}])}}).encode()
