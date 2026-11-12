@@ -20,3 +20,31 @@ class RealTranslationTests(unittest.TestCase):
             self.assertIn('95', result.stdout)
             self.assertIn('điện ảnh', result.stdout.lower(), result.stdout)
             self.assertNotIn('场景文字', result.stdout)
+
+
+@unittest.skipUnless(os.environ.get('TTVIDEO_REAL_FIXTURES_DIR'), 'requires labelled OCR fixtures and local models')
+class RealOcrFixtureTests(unittest.TestCase):
+    def run_video(self, name):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'result.mp4'
+            video = Path(os.environ['TTVIDEO_REAL_FIXTURES_DIR']) / name
+            result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)],
+                                    env=os.environ.copy(), capture_output=True, text=True, timeout=1200)
+            return result, output.is_file()
+
+    def test_complex_picture_without_original_subtitle(self):
+        result, exists = self.run_video('no-original-subtitle.mp4')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(exists)
+
+    def test_one_frame_original_subtitle_fails_safely(self):
+        result, exists = self.run_video('short-original-subtitle.mp4')
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(exists)
+        self.assertIn('phụ đề gốc', result.stderr.lower())
+
+    def test_original_subtitle_and_scene_text(self):
+        result, exists = self.run_video('long-original-subtitle.mp4')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(exists)
+        self.assertNotIn('场景文字', result.stdout)

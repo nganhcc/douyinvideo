@@ -48,3 +48,21 @@ Nguyên mẫu lấy mẫu OCR 1 frame/giây nên cue ngắn hoặc OCR bỏ sót
 Sau khi tích hợp nhánh nhiều câu, bản dịch trên fixture là `prompt cho phim 95 phút`, mất ý `电影级别`. Test CLI model thật mới trước hết tái hiện lỗi, sau khi bổ sung chỉ dẫn giữ tính chất/mức độ trả bản dịch có `điện ảnh` và `95`. Thử với 4 frame OCR/giây hoàn tất sau 42,6 giây trên fixture; test này chưa thay thế kiểm chứng ngữ nghĩa đa dạng và nghe giọng. Bộ test tự động sau thay đổi: 14 test qua, một test model thật được opt-in và đã chạy riêng thành công.
 
 Đã tăng mẫu OCR lên 4 frame/giây, đệm khoảng cách va chạm tối thiểu 4 pixel hoặc 1,5% chiều cao, và không bỏ qua hộp chữ Hán một ký tự hay vùng ngoài giả định trước khi xét mơ hồ. Nếu OCR không có box nào, chỉ chấp nhận fallback khi mọi frame mẫu gần như phẳng màu; vì vậy clip không phụ đề với hình phức tạp có thể bị từ chối. Với OCR không rỗng, chữ vẫn có thể bị bỏ sót; cue giữa các frame và lỗi OCR không được loại trừ, biên pixel chưa được hiệu chuẩn, và chưa có bằng chứng phủ mọi trường hợp. Không coi thay đổi này là bảo đảm an toàn; ticket vẫn chưa hoàn tất.
+
+### 2026-11-12 — detector mỗi frame và fixture có nhãn
+
+Đã thử detector và nhận dạng trên **mọi frame giải mã** thay vì 4 fps; đối chiếu số frame với timestamp từ ffprobe và dừng nếu không khớp. Giữ cả vùng detector không được nhận dạng; nếu có vùng như vậy thì dừng. Nếu detector không tìm thấy vùng chữ, clip hình không phẳng vẫn có thể tiếp tục. Detector có thể bỏ sót chữ hoặc nhầm cảnh thành chữ; do đó đây không phải chứng minh an toàn tuyệt đối. Chi phí đáng kể: clip 6 giây, 60 frame trên M2 Pro mất khoảng 80–100 giây; chưa đo clip một hoặc năm phút. Tạo ba clip tổng hợp có manifest vùng chữ/timing bằng `scripts/generate_ocr_fixtures.py inputs/1.mp4 /tmp/ttvideo-labelled`.
+
+Bằng chứng theo các tiêu chí ticket:
+
+1. **Demo một câu, hai vùng chữ:** clip tổng hợp 6 giây, lời Trung thật, phụ đề `95分钟电影级别的提示词` ở dưới và chữ cảnh `场景文字` ở trên đã xuất MP4 bằng model thật. Frame giây 1 cho thấy phụ đề Việt ngay trên phụ đề gốc, cả chữ gốc và chữ cảnh vẫn hiện; bản dịch không chứa chữ cảnh. Chưa kiểm chứng bằng nghe.
+2. **Định vị:** detector `PP-OCRv5_server_det` và recognizer `PP-OCRv5_server_rec`, cấu hình/digest ghi ở trên; nguyên mẫu dùng vùng phát hiện, thời gian và chuỗi lời Whisper. Có khoảng hở và đệm va chạm. Chưa có bộ đo recall đầy đủ và không thể bảo đảm với mọi phong cách chữ.
+3. **Phân biệt theo thời gian và lời thoại:** fixture trên và các test CLI giả lập kiểm tra chữ cảnh tĩnh, chữ khớp lời và chữ thay đổi không khớp. Đây chỉ là các mẫu hạn chế; OCR có thể bỏ sót hoặc làm sai lệch quan hệ.
+4. **Nguồn dịch:** transcript fixture là `95分钟电影级别的提示词`, bản dịch có `điện ảnh`, không có `场景文字`; chưa có đối chiếu nghe hay bản chuẩn độc lập trên nội dung đa dạng.
+5. **Giữ hình và chữ:** frame đã xem không che hai vùng được đánh dấu; MP4 fixture dài 6 giây, bằng đầu vào. Chưa kiểm chứng mọi frame, codec hoặc cách bố trí khác.
+6. **Phong cách/timing:** frame đã xem có chữ vàng, đậm, viết hoa; pipeline dùng timestamp giọng được tạo. Chưa nghe độ đồng bộ trên fixture này.
+7. **Không có phụ đề gốc:** clip tổng hợp hình Mandelbrot và video thiên nhiên CC0 [V8.webm](https://commons.wikimedia.org/wiki/File:V8.webm) của BMKME, ghép lời Trung từ video dự án, đều được CLI với model thật xuất MP4. Đây là hai mẫu, không bảo đảm mọi hình phức tạp.
+8. **Kiểm chứng bằng lệnh:** có manifest cho fixture tổng hợp và test CLI/model thật opt-in; đã xem frame một giây của clip cue dài. Chưa nghe hoặc đối chiếu độc lập đầy đủ.
+9. **Khi không xác định được:** cue 100 ms trên nền phức tạp bị từ chối và không có MP4; test CLI giả lập kiểm tra vùng không nhận dạng và xung đột. Detector có thể không phát hiện chữ, nên vẫn có nguy cơ xuất sai; ticket chưa thể đóng.
+
+Test model thật có manifest với cue 100 ms **và** chữ cảnh cũng đã chạy riêng: từ chối, không công bố MP4 (88,6 giây). Bộ test mặc định: 16 test qua, 4 test model thật bỏ qua nếu chưa cấu hình. Các MP4/frame thử nằm trong `/tmp/ttvideo-labelled-v2` và `/tmp/ttvideo-labelled`; chúng là artifact tạm, không được đưa vào repo.

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SubtitleCommandTests(unittest.TestCase):
-    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False):
+    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False):
         try:
             import PIL  # noqa
             import numpy  # noqa
@@ -26,7 +26,9 @@ class SubtitleCommandTests(unittest.TestCase):
             video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
             model.touch()
             # White rectangle marks the original subtitle; blue marks unrelated scene text.
-            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=black:size=320x240:rate=10', '-f', 'lavfi', '-i', 'anullsrc=r=22050:cl=mono', '-vf', "drawbox=x=60:y=190:w=200:h=15:color=white:t=fill:enable='between(t,0.5,2.5)',drawbox=x=20:y=60:w=90:h=15:color=blue:t=fill", '-t', '5', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            background = 'testsrc2=size=320x240:rate=10' if complex_clear else 'color=black:size=320x240:rate=10'
+            filter_graph = 'null' if complex_clear else "drawbox=x=60:y=190:w=200:h=15:color=white:t=fill:enable='between(t,0.5,2.5)',drawbox=x=20:y=60:w=90:h=15:color=blue:t=fill"
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', background, '-f', 'lavfi', '-i', 'anullsrc=r=22050:cl=mono', '-vf', filter_graph, '-t', '5', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
             fake_bin = root / 'bin'
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
@@ -50,6 +52,10 @@ class SubtitleCommandTests(unittest.TestCase):
                 ocr.write_text("print('[]')")
             if no_boxes:
                 ocr.write_text("import json; print(json.dumps([{'time':t,'boxes':[]} for t in (0,1,2,3)]))")
+            if complex_clear:
+                ocr.write_text("import json; print(json.dumps([{'time':t/10,'detector_checked':True,'boxes':[]} for t in range(50)]))")
+            if unknown:
+                ocr.write_text("import json; print(json.dumps([{'time': t, 'detector_checked': True, 'unrecognized': t == 1, 'boxes': []} for t in (0,1,2)]))")
             class Handler(BaseHTTPRequestHandler):
                 def do_POST(self):
                     self.rfile.read(int(self.headers['Content-Length']))
@@ -62,12 +68,14 @@ class SubtitleCommandTests(unittest.TestCase):
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
             finally:
                 server.shutdown(); server.server_close()
-            if unmatched or overlap or static or han_translation or empty or no_boxes or near or high:
+            if unmatched or overlap or static or han_translation or empty or no_boxes or near or high or unknown:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(output.exists())
                 self.assertIn('bản dịch' if han_translation else 'phụ đề gốc', result.stderr.lower())
                 return
             self.assertEqual(result.returncode, 0, result.stderr)
+            if complex_clear:
+                return
             frame = root / 'frame.png'
             subprocess.run(['ffmpeg', '-v', 'error', '-ss', '1.2', '-i', str(output), '-frames:v', '1', str(frame)], check=True)
             from PIL import Image
@@ -104,3 +112,9 @@ class SubtitleCommandTests(unittest.TestCase):
 
     def test_unsupported_high_original_region_does_not_use_bottom_fallback(self):
         self.run_clip(high=True)
+
+    def test_complex_picture_without_text_can_use_near_bottom_subtitles(self):
+        self.run_clip(complex_clear=True)
+
+    def test_unrecognized_text_region_is_not_treated_as_safe(self):
+        self.run_clip(unknown=True)

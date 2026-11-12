@@ -90,8 +90,10 @@ def locate_subtitles(video, segments, duration, visual, temp):
     executable = [ocr_python, command] if command else [ocr_python, str(ROOT / 'subtitle_ocr.py')]
     result = run(executable + [str(video), str(duration), str(temp)], 'Định vị phụ đề gốc')
     frames = json.loads(result.stdout)
-    if not frames or (not any(frame.get('boxes') for frame in frames) and not all(frame.get('blank') is True for frame in frames)):
+    if not frames or (not any(frame.get('boxes') for frame in frames) and not all(frame.get('blank') is True or frame.get('detector_checked') is True for frame in frames)):
         raise RuntimeError('Không đủ bằng chứng OCR để xác định phụ đề gốc hoặc vùng chữ an toàn')
+    if any(frame.get('unrecognized') for frame in frames):
+        raise RuntimeError('Có vùng chữ không nhận dạng được, chưa xác định an toàn cho phụ đề gốc')
     width, height = int(visual['width']), int(visual['height'])
     chinese = lambda text: ''.join(c for c in text if '\u4e00' <= c <= '\u9fff')
     regions = []

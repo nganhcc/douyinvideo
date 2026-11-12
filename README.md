@@ -35,4 +35,13 @@ HF_HUB_CACHE="$PWD/.models/hf-voice" \
 .venv-voice/bin/python translate_video.py inputs/clip.mp4 --output outputs/clip-vi.mp4
 ```
 
-Pipeline lấy bốn khung hình mỗi giây, so chữ OCR với lời Whisper theo thời gian, giữ khoảng cách phía trên vùng được nhận diện và dừng nếu vùng chữ phát hiện được giao với phụ đề Việt. Nó cũng dừng khi phát hiện bản dịch còn chữ Hán. Đây là thử nghiệm, chưa chứng minh nhận diện được mọi phụ đề hoặc chữ trong cảnh: chữ nhỏ, cue ngắn hơn khoảng lấy mẫu và sai số OCR có thể bị bỏ sót. Nếu OCR không phát hiện chữ, CLI chỉ chấp nhận khung hình gần như phẳng màu; video không có phụ đề nhưng hình phức tạp có thể bị từ chối. Không dùng kết quả này làm bảo đảm an toàn cho video bất kỳ; cần bộ mẫu đánh dấu chuẩn, kiểm tra nghe và thử offline trước khi nghiệm thu.
+Pipeline chạy detector và nhận dạng trên từng frame video, so chữ OCR với lời Whisper theo thời gian, giữ khoảng cách phía trên vùng được nhận diện và dừng nếu vùng chữ phát hiện được giao với phụ đề Việt hoặc không nhận dạng được. Nếu detector không phát hiện vùng chữ, có thể dùng vị trí gần đáy kể cả trên nền không phẳng. Nó cũng dừng khi bản dịch còn chữ Hán. Đây là thử nghiệm: detector có thể bỏ sót chữ, nên kết quả chưa bảo đảm giữ mọi chữ trong cảnh và phụ đề gốc. Quét mọi frame tốn thời gian; chưa kiểm chứng chi phí trên video dài. Cần bộ mẫu đa dạng hơn, nghe giọng và thử offline trước khi nghiệm thu.
+
+
+Tạo bộ clip tổng hợp có nhãn (cần Pillow, font STHeiti macOS và `inputs/1.mp4`):
+
+```sh
+.venv-voice/bin/python scripts/generate_ocr_fixtures.py inputs/1.mp4 /tmp/ttvideo-labelled
+```
+
+Thư mục đầu ra có clip không phụ đề, clip có cue một frame, clip có cue dài và `ground-truth.json`. Dùng thêm `TTVIDEO_REAL_FIXTURES_DIR=/tmp/ttvideo-labelled` cùng các biến model như trên để chạy các test model thật trong `tests/test_real_translation.py`; các test đó tốn nhiều thời gian và mặc định được bỏ qua.
