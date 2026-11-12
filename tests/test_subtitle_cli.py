@@ -244,6 +244,12 @@ class PaddleOCR:
                     self.assertIn('Hết thời gian', result.stderr)
                 return
             if han_translation:
+                timing = [json.loads(line.removeprefix('PIPELINE_TIMING ')) for line in result.stderr.splitlines() if line.startswith('PIPELINE_TIMING ')][-1]
+                self.assertEqual(timing['status'], 'failed')
+                self.assertEqual(timing['failed_phase'], 'translation')
+                self.assertIn('asr', timing['phases_seconds'])
+                self.assertIn('ocr', timing['phases_seconds'])
+                self.assertNotIn('tts_alignment', timing['phases_seconds'])
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(output.exists())
                 self.assertIn('lời thoại' if unresolved or disagreement or strong_disagreement or quiet_unclear else 'bản dịch' if han_translation else 'phụ đề gốc', result.stderr.lower())

@@ -46,7 +46,7 @@ Phụ đề Việt màu vàng, đậm, viết hoa, tối đa hai dòng, hiển t
 22. As a Vietnamese-speaking video creator, I want consecutive Vietnamese utterances to play without overlap, so that I can understand every sentence.
 23. As a Vietnamese-speaking video creator, I want original speech kept quietly beneath the Vietnamese voice, so that the translated narration stays dominant.
 24. As a Vietnamese-speaking video creator, I want background music and effects preserved where practical, so that the video retains its atmosphere.
-25. As a Vietnamese-speaking video creator, I want Vietnamese subtitles directly above original subtitles, so that both remain visible.
+25. As a Vietnamese-speaking video creator, I want Vietnamese subtitles placed using the latest reliable sampled position or a safe bottom default, so that placement remains stable within each sentence; temporary overlap with source text is accepted.
 26. As a Vietnamese-speaking video creator, I want subtitles near the bottom when original subtitles are absent, so that placement remains predictable.
 27. As a Vietnamese-speaking video creator, I want yellow, bold, uppercase Vietnamese subtitles, so that the output follows my reference style.
 28. As a Vietnamese-speaking video creator, I want a moderate font size that stays stable within a video, so that subtitles remain readable without dominating the picture.

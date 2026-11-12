@@ -1,0 +1,373 @@
+{
+  "schema_version": 1,
+  "executed_revision": "3f1ff17",
+  "integration_base": "466791d72353a10deb99d8d87e7053440eeac380",
+  "local_date": "2026-11-12",
+  "models": {
+    "asr": "ggml-large-v3-turbo.bin",
+    "ocr": [
+      "PP-OCRv5_server_det",
+      "PP-OCRv5_server_rec"
+    ],
+    "translation": "qwen3:8b",
+    "voice": "Mai Anh, vieneu3.7.1 v3turbo ONNX CPU fp32 threads5",
+    "pace": 1.6
+  },
+  "runs": [
+    {
+      "name": "real49",
+      "kind": "real 30fps screen recording",
+      "started_at_utc": "2026-11-12T14:44:15.051769+00:00",
+      "command_argv": [
+        "/usr/bin/time",
+        "-l",
+        "env",
+        "HF_HUB_CACHE=/Users/nganh.cc/ttvideo/.models/hf-voice",
+        "HF_HUB_OFFLINE=1",
+        "TTVIDEO_WHISPER_MODEL=/Users/nganh.cc/ttvideo/.models/whisper/ggml-large-v3-turbo.bin",
+        "TTVIDEO_OCR_PYTHON=/Users/nganh.cc/ttvideo/.venv-ocr/bin/python",
+        "TTVIDEO_OCR_MODELS=/Users/nganh.cc/ttvideo/.models/paddleocr",
+        "/Users/nganh.cc/ttvideo/.venv-voice/bin/python",
+        "/tmp/ttvideo-sparse-04/translate_video.py",
+        "/Users/nganh.cc/ttvideo/inputs/1.mp4",
+        "--output",
+        "/Users/nganh.cc/ttvideo/outputs/sparse-validation-oX4GSd/1-vi.mp4"
+      ],
+      "working_directory": "/private/tmp/ttvideo-sparse-04",
+      "exit_code": 0,
+      "source_path": "/Users/nganh.cc/ttvideo/inputs/1.mp4",
+      "source_sha256": "d3f1dabd4810b742a6b02312622571c0dddc19fc7ddeea982646eb7122526908",
+      "output_path": "/Users/nganh.cc/ttvideo/outputs/sparse-validation-oX4GSd/1-vi.mp4",
+      "output_sha256": "0f0aa8ae30b61a2c10c1db4bb3e3c668a11d532f0fa4521a6ac83460bd61d465",
+      "stdout_log": "/Users/nganh.cc/ttvideo/outputs/sparse-validation-oX4GSd/stdout.log",
+      "stderr_time_log": "/Users/nganh.cc/ttvideo/outputs/sparse-validation-oX4GSd/stderr-time.log",
+      "timing": {
+        "status": "success",
+        "phases_seconds": {
+          "preflight": 2.323554,
+          "asr": 4.178511,
+          "ocr": 49.305821,
+          "translation": 32.752787,
+          "tts_alignment": 46.443611,
+          "encode_validation": 10.758357
+        },
+        "total_seconds": 145.762642
+      },
+      "time_l_wall_seconds": 145.82,
+      "time_l_maximum_rss_bytes": 6564773888,
+      "manifest": {
+        "version": 1,
+        "scope": "sampled",
+        "duration": 49.805011,
+        "extra_budget": 3,
+        "extra_samples": 3,
+        "samples": [
+          {
+            "time": 0.5,
+            "purposes": [
+              "position",
+              "content"
+            ]
+          },
+          {
+            "time": 1.4100000000000001,
+            "purposes": [
+              "content"
+            ]
+          },
+          {
+            "time": 2.0,
+            "purposes": [
+              "position"
+            ]
+          },
+          {
+            "time": 30.0,
+            "purposes": [
+              "position"
+            ]
+          },
+          {
+            "time": 34.16,
+            "purposes": [
+              "content"
+            ]
+          },
+          {
+            "time": 49.18,
+            "purposes": [
+              "content"
+            ]
+          }
+        ]
+      },
+      "actual_sample_times_seconds": [
+        0.5,
+        1.433,
+        2.0,
+        30.0,
+        34.167,
+        49.2
+      ],
+      "ocr_profile": {
+        "elapsed_seconds": 49.053001749911346,
+        "setup_seconds": 2.225043916958384,
+        "model_load_seconds": 1.4400282080750912,
+        "decode_seconds": 0.7198710090015084,
+        "detection_seconds": 12.852033045142889,
+        "recognition_seconds": 33.18393086269498,
+        "pipeline_seconds": 46.05467570887413,
+        "write_seconds": 0.0015623741783201694,
+        "requested_samples": 6,
+        "selected_samples": 6,
+        "completed_samples": 6,
+        "extra_samples": 3,
+        "decoded_frames": 1494,
+        "detector_calls": 6,
+        "recognizer_calls": 90,
+        "frame_cache_hits": 0,
+        "tensor_cache_bytes": 22424,
+        "tensor_cache_hits": 69,
+        "tensor_cache_misses": 457,
+        "recognizer_inference_calls": 89
+      },
+      "media": {
+        "duration_seconds": 49.833333,
+        "streams": [
+          {
+            "codec_type": "video",
+            "codec_name": "h264",
+            "width": 922,
+            "height": 576,
+            "r_frame_rate": "30/1"
+          },
+          {
+            "codec_type": "audio",
+            "codec_name": "aac",
+            "r_frame_rate": "0/0",
+            "sample_rate": "44100",
+            "channels": 2
+          }
+        ]
+      },
+      "full_video_decode": "passed in public CLI before atomic output publication",
+      "audio_validation": "finite, non-silent, peak <1 in public CLI",
+      "asr_ocr_fallback_messages": [
+        "ASR fallback: OCR chưa đủ căn cứ tại 48.60–49.76s"
+      ],
+      "audio_independent": {
+        "decode_exit": 0,
+        "finite": true,
+        "peak": 0.45392313599586487,
+        "rms": 0.05536910519003868,
+        "samples": 4392802
+      },
+      "ram_observation": {
+        "sample_interval_seconds": 2,
+        "first_sample_unix_time": 1794494674.854122,
+        "last_sample_unix_time": 1794494799.512993,
+        "peak_sum_rss_kib": 11538672,
+        "scope": "CLI descendants + pre-existing Ollama server19265 descendants; summed RSS may double-count shared pages, is not physical RAM usage; sampling began after preflight",
+        "system_memory_free_percent_at_start_and_after_real_run": [
+          88,
+          88
+        ],
+        "initial_load": "No other translate/OCR/Whisper/FFmpeg jobs; existing Ollama serve idle. Existing daemon was not restarted/stopped. Runs sequential."
+      },
+      "inspected_output_frames_seconds": [
+        0.5,
+        2,
+        29.5,
+        30,
+        32,
+        33.8,
+        34.4,
+        39
+      ]
+    },
+    {
+      "name": "synthetic300",
+      "kind": "synthetic black 320x240 1fps, three short speech intervals; not representative 300s workload",
+      "started_at_utc": "2026-11-12T14:47:11.403831+00:00",
+      "command_argv": [
+        "/usr/bin/time",
+        "-l",
+        "env",
+        "HF_HUB_CACHE=/Users/nganh.cc/ttvideo/.models/hf-voice",
+        "HF_HUB_OFFLINE=1",
+        "TTVIDEO_WHISPER_MODEL=/Users/nganh.cc/ttvideo/.models/whisper/ggml-large-v3-turbo.bin",
+        "TTVIDEO_OCR_PYTHON=/Users/nganh.cc/ttvideo/.venv-ocr/bin/python",
+        "TTVIDEO_OCR_MODELS=/Users/nganh.cc/ttvideo/.models/paddleocr",
+        "/Users/nganh.cc/ttvideo/.venv-voice/bin/python",
+        "/tmp/ttvideo-sparse-04/translate_video.py",
+        "/tmp/ttvideo-300s-sparse-aligned.mp4",
+        "--output",
+        "/Users/nganh.cc/ttvideo/outputs/sparse-validation-oX4GSd/synthetic300-vi.mp4"
+      ],
+      "working_directory": "/private/tmp/ttvideo-sparse-04",
+      "exit_code": 0,
+      "source_path": "/tmp/ttvideo-300s-sparse-aligned.mp4",
+      "source_sha256": "c629cda98f304fd8ed9b413eaf27b23d341c4bd233fa641cf3f1a7929492e268",
+      "output_path": "/Users/nganh.cc/ttvideo/outputs/sparse-validation-oX4GSd/synthetic300-vi.mp4",
+      "output_sha256": "eb350470b6a69244a9fab9477830b91a35f8297c191c73f8cc34478b854b3a2d",
+      "stdout_log": "/Users/nganh.cc/ttvideo/outputs/sparse-validation-oX4GSd/synthetic300-stdout.log",
+      "stderr_time_log": "/Users/nganh.cc/ttvideo/outputs/sparse-validation-oX4GSd/synthetic300-stderr-time.log",
+      "timing": {
+        "status": "success",
+        "phases_seconds": {
+          "preflight": 1.702148,
+          "asr": 12.742975,
+          "ocr": 6.372379,
+          "translation": 2.98069,
+          "tts_alignment": 6.931283,
+          "encode_validation": 2.768267
+        },
+        "total_seconds": 33.497742
+      },
+      "time_l_wall_seconds": 33.56,
+      "time_l_maximum_rss_bytes": 2075885568,
+      "manifest": {
+        "version": 1,
+        "scope": "sampled",
+        "duration": 300.0,
+        "extra_budget": 3,
+        "extra_samples": 0,
+        "samples": [
+          {
+            "time": 1.3,
+            "purposes": [
+              "position"
+            ]
+          },
+          {
+            "time": 2.8,
+            "purposes": [
+              "position"
+            ]
+          },
+          {
+            "time": 30.0,
+            "purposes": [
+              "position"
+            ]
+          },
+          {
+            "time": 60.0,
+            "purposes": [
+              "position"
+            ]
+          },
+          {
+            "time": 90.0,
+            "purposes": [
+              "position"
+            ]
+          },
+          {
+            "time": 120.0,
+            "purposes": [
+              "position"
+            ]
+          },
+          {
+            "time": 150.0,
+            "purposes": [
+              "position"
+            ]
+          },
+          {
+            "time": 180.0,
+            "purposes": [
+              "position"
+            ]
+          },
+          {
+            "time": 210.0,
+            "purposes": [
+              "position"
+            ]
+          },
+          {
+            "time": 240.0,
+            "purposes": [
+              "position"
+            ]
+          },
+          {
+            "time": 270.0,
+            "purposes": [
+              "position"
+            ]
+          }
+        ]
+      },
+      "actual_sample_times_seconds": [
+        2.0,
+        3.0,
+        30.0,
+        60.0,
+        90.0,
+        120.0,
+        150.0,
+        180.0,
+        210.0,
+        240.0,
+        270.0
+      ],
+      "ocr_profile": {
+        "elapsed_seconds": 6.160284792073071,
+        "setup_seconds": 2.295436375075951,
+        "model_load_seconds": 2.133015666040592,
+        "decode_seconds": 0.061164665152318776,
+        "detection_seconds": 3.7556269579799846,
+        "recognition_seconds": 0.0,
+        "pipeline_seconds": 3.756866498850286,
+        "write_seconds": 0.0002168741775676608,
+        "requested_samples": 11,
+        "selected_samples": 11,
+        "completed_samples": 11,
+        "extra_samples": 0,
+        "decoded_frames": 300,
+        "detector_calls": 11,
+        "recognizer_calls": 0,
+        "frame_cache_hits": 0,
+        "tensor_cache_bytes": 0,
+        "tensor_cache_hits": 0,
+        "tensor_cache_misses": 0,
+        "recognizer_inference_calls": 0
+      },
+      "media": {
+        "duration_seconds": 300.0,
+        "streams": [
+          {
+            "codec_type": "video",
+            "codec_name": "h264",
+            "width": 320,
+            "height": 240,
+            "r_frame_rate": "1/1"
+          },
+          {
+            "codec_type": "audio",
+            "codec_name": "aac",
+            "r_frame_rate": "0/0",
+            "sample_rate": "16000",
+            "channels": 1
+          }
+        ]
+      },
+      "full_video_decode": "passed in public CLI before atomic output publication",
+      "audio_validation": "finite, non-silent, peak <1 in public CLI",
+      "asr_ocr_fallback_messages": [
+        "OCR fallback: không có vùng phụ đề đủ căn cứ; giữ ASR/vị trí mặc định."
+      ]
+    }
+  ],
+  "limits": [
+    "One measured run per input; no before/after full-pipeline baseline, speedup ratio unmeasured.",
+    "25–65s OCR was an estimate; <90s a validation target, not SLA.",
+    "SDK offline/cache flags set; no model downloads requested; network isolation not verified.",
+    "Frame/PCM checks do not establish complete speech/transcript/translation/narration correctness.",
+    "No OCR character correction accepted in real run; sampled content comparison is not a full semantic review.",
+    "Synthetic300s output proves bounded schedule/basic fallback only, not representative 300s30fps acceptance."
+  ]
+}
