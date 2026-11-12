@@ -222,15 +222,37 @@ def reconcile_unclear_speech(fragments, frames, height, above):
         tokens = [t for t in fragment.get('tokens', []) if isinstance(t.get('text'), str)
                   and not re.fullmatch(r'\[_[^]]+\]', t['text']) and isinstance(t.get('p'), (int, float))]
         text = fragment['text'].strip()
-        if not tokens or ''.join(t['text'] for t in tokens).strip() != text:
+        if not fragment.get('tokens'):
             continue
+        if not tokens or ''.join(t['text'] for t in tokens).strip() != text:
+            start, end = fragment['offsets']['from'] / 1000, fragment['offsets']['to'] / 1000
+            raise RuntimeError(f'Không đối chiếu được độ tin cậy lời thoại {start:.2f}–{end:.2f}s')
         confidence = [t['p'] for t in tokens for _ in t['text']]
         leading = len(''.join(t['text'] for t in tokens)) - len(''.join(t['text'] for t in tokens).lstrip())
         confidence = confidence[leading:leading + len(text)]
         uncertain = [i for i, p in enumerate(confidence) if p < .3 and '\u4e00' <= text[i] <= '\u9fff']
+        start, end = fragment['offsets']['from'] / 1000, fragment['offsets']['to'] / 1000
+        # A confidently read caption can contradict even a moderately probable ASR
+        # token. This is a warning to stop, not permission to rewrite clear speech.
+        disagreements = {}
+        for frame in frames:
+            if not start <= float(frame['time']) <= end:
+                continue
+            for item in frame['boxes']:
+                candidate = item['text'].strip()
+                if (above is None or abs(item['box'][1] - above) > height * .04
+                        or not isinstance(item.get('confidence'), (int, float)) or item['confidence'] < .9):
+                    continue
+                matcher = SequenceMatcher(None, text, candidate, autojunk=False)
+                if matcher.ratio() < .65:
+                    continue
+                affected = [i for tag, a, b, _, _ in matcher.get_opcodes() if tag != 'equal' for i in range(a, b)]
+                if any(.3 <= confidence[i] < .7 for i in affected):
+                    disagreements.setdefault(candidate, set()).add(float(frame['time']))
+        if any(len(times) >= 2 for times in disagreements.values()):
+            raise RuntimeError(f'Lời thoại và phụ đề gốc bất đồng tại {start:.2f}–{end:.2f}s, không đủ căn cứ chọn nội dung')
         if not uncertain:
             continue
-        start, end = fragment['offsets']['from'] / 1000, fragment['offsets']['to'] / 1000
         candidates = {}
         for frame in frames:
             if not start <= float(frame['time']) <= end:
