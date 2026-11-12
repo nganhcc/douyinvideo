@@ -1,0 +1,17 @@
+# 06: Tự thử lại và báo lỗi đáng tin cậy
+
+**What to build:** Người dùng có thể tin vào trạng thái thành công hoặc thất bại của lệnh xử lý video. Lỗi phục hồi được được tự thử lại có giới hạn; nếu vẫn không thể xử lý đạt yêu cầu, công cụ báo rõ nguyên nhân và đoạn liên quan thay vì công bố video dở dang như một kết quả hoàn chỉnh.
+
+**Blocked by:** 04 — Phụ đề vừa khung trên các kiểu video; 05 — Dịch đúng nguồn khi nội dung khó.
+
+**Status:** ready-for-agent
+
+- [ ] Lệnh xác định đầu vào thiếu/hỏng, container hoặc codec không giải mã được, thiếu âm thanh có lời thoại có thể dùng và model cần thiết không sẵn sàng; thông báo nguyên nhân phù hợp và trạng thái lỗi thay vì sinh nội dung giả.
+- [ ] Các lỗi có thể phục hồi trong nhận dạng, dịch, tạo giọng, căn câu hoặc ghép video được tự thử lại theo giới hạn được ghi rõ. Không lặp vô hạn hoặc thử lại lỗi đầu vào chắc chắn không thể phục hồi.
+- [ ] Một lỗi tạm thời được phục hồi sẽ cho đúng một kết quả cuối được báo thành công; trạng thái thất bại sau khi hết lượt thử giữ được thông tin công đoạn, nguyên nhân và khoảng thời gian liên quan nếu xác định được.
+- [ ] Đoạn quan trọng chưa đủ căn cứ, TTS trống/lặp/thừa lời được phát hiện, câu không căn vừa nhịp hoặc phụ đề không bố trí an toàn đều không được hợp thức hóa bằng bỏ ý, tăng tốc đột biến, chồng lời hoặc kéo dài hình.
+- [ ] Chỉ báo thành công sau khi MP4 cuối đã ghép xong và qua kiểm tra media đầu ra; file tạm hoặc video dở dang không được dùng như đầu ra thành công. Không âm thầm ghi đè file nguồn hoặc đầu ra có sẵn.
+- [ ] Một lần chạy lỗi không làm kết quả thành công trước đó bị trình bày như kết quả của lần chạy mới. Báo lỗi không yêu cầu người dùng mở giao diện duyệt/sửa.
+- [ ] Nghiệm thu tại ranh giới lệnh với file hỏng, thiếu model, lỗi tạm thời phục hồi được, lỗi kéo dài, đoạn lời không rõ và đoạn không thể căn vừa. Có thể kiểm soát điều kiện lỗi trong môi trường thử; không bổ sung seam công khai riêng cho từng model.
+- [ ] Kiểm tra thêm một lần chạy thành công sau các tình huống lỗi để xác nhận tài nguyên/file tạm không làm hỏng lần chạy tiếp theo. Không yêu cầu tự phát hiện được mọi lỗi ngữ nghĩa chỉ bằng kiểm tra tự động.
+

@@ -1,0 +1,17 @@
+# 07: Chạy offline và hỗ trợ video năm phút
+
+**What to build:** Sau khi chuẩn bị đủ môi trường và model, người dùng chạy cùng một lệnh trên máy M2 Pro 32 GB để nhận video Việt hoàn chỉnh mà không cần mạng ngoài. Luồng ưu tiên clip ≤ một phút và hoạt động với video khoảng năm phút, giữ đồng bộ, chất giọng và bố cục đã thống nhất.
+
+**Blocked by:** 06 — Tự thử lại và báo lỗi đáng tin cậy.
+
+**Status:** ready-for-agent
+
+- [ ] Có hướng dẫn chuẩn bị môi trường, tải model và chạy bằng một lệnh từ file video local; ghi phiên bản, revision model và các thông số thực tế dùng để tái tạo kết quả, bao gồm cấu hình Mai Anh đã được chọn.
+- [ ] Kiểm tra đủ model/tokenizer/codec/giọng và các công cụ media trước khi chạy offline; nếu thiếu thành phần, hướng dẫn chuẩn bị rõ ràng, không âm thầm fallback sang API ngoài hoặc đổi model/giọng.
+- [ ] Toàn bộ luồng thành công khi chặn kết nối ra mạng ngoài, vẫn cho phép dịch vụ trên localhost. Xác minh bằng điều kiện mạng thực, không chỉ đặt một biến offline của SDK.
+- [ ] Kiểm chứng ít nhất clip ≤ 60 giây và video khoảng 300 giây có nhiều đoạn lời; đầu/giữa/cuối đều có nội dung đủ, phụ đề theo giọng Việt, không lệch đồng bộ tích lũy, không chồng câu hoặc kéo dài nhịp hình.
+- [ ] Duy trì Mai Anh gần nhịp mặc định 1,7×, phụ đề vàng đậm viết hoa trong khung và ngay trên phụ đề gốc khi có; giữ lời thoại gốc nhỏ bên dưới cùng nhạc/hiệu ứng khi phù hợp như các lát cắt trước.
+- [ ] Chạy được trên M2 Pro 32 GB với quản lý tài nguyên phù hợp; ghi thời gian xử lý và bộ nhớ quan sát được. Không suy ra SLA, khả năng thời gian thực hoặc chất lượng từ thông số benchmark trên GPU khác.
+- [ ] Tái kiểm chứng các kiểu framing và đầu vào đã hỗ trợ; ghi rõ container/codec thực sự đã thử. Không quảng cáo hỗ trợ mọi định dạng hoặc thời lượng không giới hạn.
+- [ ] Model và giọng phát hành được kiểm tra đúng giấy phép của revision đã chọn; không thêm yêu cầu API trả phí, giao diện, tải URL, xử lý hàng loạt hoặc huấn luyện model riêng.
+- [ ] Nghiệm thu qua chính lệnh xử lý khi offline: giải mã MP4, xem các frame ranh giới phụ đề và nghe/đọc toàn video đại diện để xác nhận đúng nội dung, đủ ý, không tiếng đọc thừa và giọng đọc nhanh vẫn hiểu được.
