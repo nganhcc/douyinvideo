@@ -79,3 +79,5 @@ Phép thử 300 giây ngày 2026-11-12 dùng nền đen tổng hợp 320×240 1 
 Lượt trước với cùng mẫu, Whisper báo câu cuối bắt đầu ở 258 giây trong khi lời thực bắt đầu khoảng 271 giây. Nếu tiền tố của đoạn ASR dài ít nhất một giây và toàn bộ mẫu PCM ở tiền tố bằng đúng 0, CLI chuyển mốc bắt đầu đến mẫu khác 0 đầu tiên; với bất kỳ tín hiệu khác 0, quy tắc này không xóa tiền tố đó. Đây là kiểm tra bảo thủ cho im lặng kỹ thuật số, không giải quyết mọi timestamp sai.
 
 Chạy lại cùng fixture trên phiên bản có preflight đầy đủ hơn cho kết quả 32,45 giây, `time -l` báo max RSS 2,08 GB; một ảnh chụp `ps` riêng trong giai đoạn dịch ghi RSS runner Ollama khoảng 10,06 GB. Đây không phải phép đo peak đồng thời hay tổng memory pressure, và không thể cộng RSS để suy ra RAM vật lý vì có thể dùng trang nhớ chung. Ollama thử nghiệm đã được dừng sau đó; daemon chính không bị thay đổi.
+
+Nguồn, revision, digest và giấy phép model/codec/giọng đã đối chiếu được ghi tại [docs/model-licenses.md](docs/model-licenses.md). Các digest này ghi nhận môi trường đã thử; CLI chưa bắt buộc pin chúng khi model hoặc cache được cập nhật.
