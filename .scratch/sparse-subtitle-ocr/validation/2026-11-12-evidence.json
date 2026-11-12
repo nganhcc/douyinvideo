@@ -103,10 +103,10 @@
       },
       "actual_sample_times_seconds": [
         0.5,
-        1.433,
+        1.433333,
         2.0,
         30.0,
-        34.167,
+        34.166667,
         49.2
       ],
       "ocr_profile": {
@@ -183,7 +183,8 @@
         33.8,
         34.4,
         39
-      ]
+      ],
+      "actual_sample_times_basis": "Archived worker JSONL from temporary SQLite observation store, full recorded timestamp precision"
     },
     {
       "name": "synthetic300",
@@ -359,7 +360,8 @@
       "audio_validation": "finite, non-silent, peak <1 in public CLI",
       "asr_ocr_fallback_messages": [
         "OCR fallback: không có vùng phụ đề đủ căn cứ; giữ ASR/vị trí mặc định."
-      ]
+      ],
+      "actual_sample_times_basis": "Worker stderr progress timestamps (3 decimal places; fixture exact integer PTS)"
     }
   ],
   "limits": [
