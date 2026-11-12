@@ -18,13 +18,14 @@ import urllib.error
 ROOT = Path(__file__).resolve().parent
 
 
-def run(command, stage):
+def run(command, stage, *, timeout=None, attempts=3):
     # Kill the whole process group: OCR can spawn ffmpeg, which otherwise keeps
     # the captured pipes open after its parent times out.
-    timeout = float(os.environ.get('TTVIDEO_STAGE_TIMEOUT', '600'))
-    if not math.isfinite(timeout) or not 0 < timeout <= 600:
-        raise RuntimeError('TTVIDEO_STAGE_TIMEOUT phải lớn hơn 0 và không quá 600 giây')
-    for attempt in range(3):
+    if timeout is None:
+        timeout = float(os.environ.get('TTVIDEO_STAGE_TIMEOUT', '600'))
+        if not math.isfinite(timeout) or not 0 < timeout <= 600:
+            raise RuntimeError('TTVIDEO_STAGE_TIMEOUT phải lớn hơn 0 và không quá 600 giây')
+    for attempt in range(attempts):
         try:
             process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
             try:
@@ -41,13 +42,13 @@ def run(command, stage):
             return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
             transient = isinstance(exc, subprocess.TimeoutExpired) or (isinstance(exc, subprocess.CalledProcessError) and exc.returncode == 75)
-            if transient and attempt < 2:
+            if transient and attempt < attempts - 1:
                 continue
             detail = getattr(exc, 'stderr', '') or ''
             if isinstance(detail, bytes):
                 detail = detail.decode(errors='replace')
             if isinstance(exc, subprocess.TimeoutExpired):
-                detail = f'Hết thời gian {timeout:g}s sau 3 lượt. ' + detail[-700:]
+                detail = f'Hết thời gian {timeout:g}s sau {attempts} lượt. ' + detail[-700:]
             elif not detail:
                 detail = str(exc)
             raise RuntimeError(f'{stage}: {detail[-1000:]}') from exc
@@ -221,7 +222,10 @@ def locate_subtitles(video, segments, duration, visual, temp):
     if not command and 'TTVIDEO_OCR_PYTHON' not in os.environ and not Path(default_ocr_python).is_file():
         raise RuntimeError('Thiếu môi trường OCR; chạy ./scripts/setup_ocr.sh')
     executable = [ocr_python, command] if command else [ocr_python, str(ROOT / 'subtitle_ocr.py')]
-    result = run(executable + [str(video), str(duration), str(temp)], 'Định vị phụ đề gốc')
+    timeout = float(os.environ.get('TTVIDEO_OCR_TIMEOUT', str(min(43200, max(600, duration * 120)))))
+    if not math.isfinite(timeout) or not 0 < timeout <= 43200:
+        raise RuntimeError('TTVIDEO_OCR_TIMEOUT phải lớn hơn 0 và không quá 43200 giây')
+    result = run(executable + [str(video), str(duration), str(temp)], 'Định vị phụ đề gốc', timeout=timeout, attempts=1)
     frames = json.loads(result.stdout)
     if not frames or (not any(frame.get('boxes') for frame in frames) and not all(frame.get('blank') is True or frame.get('detector_checked') is True for frame in frames)):
         raise RuntimeError('Không đủ bằng chứng OCR để xác định phụ đề gốc hoặc vùng chữ an toàn')

@@ -88,6 +88,23 @@ class CommandTests(unittest.TestCase):
             time.sleep(2.1)
             self.assertFalse(marker.exists())
 
+    def test_ocr_can_have_a_separate_longer_bounded_timeout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
+            model.touch()
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine', '-t', '1', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            whisper = root / 'whisper-cli'
+            whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'你好','offsets':{'from':0,'to':900}}]}))\n")
+            whisper.chmod(0o755)
+            ocr = root / 'ocr.py'
+            ocr.write_text("import time; time.sleep(0.5); print('[]')\n")
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OCR_COMMAND=str(ocr), TTVIDEO_STAGE_TIMEOUT='0.3', TTVIDEO_OCR_TIMEOUT='2')
+            result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Không đủ bằng chứng OCR', result.stderr)
+            self.assertFalse(output.exists())
+
     def test_missing_model_fails_without_publishing_output(self):
         with tempfile.TemporaryDirectory() as directory:
             video = Path(directory) / 'video.mp4'

@@ -15,3 +15,8 @@
 - [ ] Tái kiểm chứng các kiểu framing và đầu vào đã hỗ trợ; ghi rõ container/codec thực sự đã thử. Không quảng cáo hỗ trợ mọi định dạng hoặc thời lượng không giới hạn.
 - [ ] Model và giọng phát hành được kiểm tra đúng giấy phép của revision đã chọn; không thêm yêu cầu API trả phí, giao diện, tải URL, xử lý hàng loạt hoặc huấn luyện model riêng.
 - [ ] Nghiệm thu qua chính lệnh xử lý khi offline: giải mã MP4, xem các frame ranh giới phụ đề và nghe/đọc toàn video đại diện để xác nhận đúng nội dung, đủ ý, không tiếng đọc thừa và giọng đọc nhanh vẫn hiểu được.
+
+## Comments
+
+- 2026-11-12: Đã bỏ giới hạn chung 600 giây đối với riêng OCR và dùng giới hạn theo thời lượng có trần, một lượt; test tại CLI xác nhận OCR có thể dùng thời gian dài hơn giới hạn công đoạn thông thường. Bộ test tự động qua môi trường giọng: 38 test, 5 bỏ qua do cần fixture/model thật.
+- Chưa nghiệm thu ticket: OCR thực tế trước đó mất hơn 60 giây cho video 1 giây ở 30 fps, 922×576; vẫn giữ toàn bộ timestamp/kết quả trong bộ nhớ và ghép theo từng cue. Chưa chạy clip 60/300 giây đầy đủ, chưa đo tổng bộ nhớ, chưa chặn mạng ngoài thực tế, chưa nghe/đọc toàn bộ và chưa xác minh giấy phép mọi revision. Thay timeout không giải quyết hiệu năng hay chứng minh khả năng chạy 300 giây. Không đánh dấu các tiêu chí hoàn thành.
