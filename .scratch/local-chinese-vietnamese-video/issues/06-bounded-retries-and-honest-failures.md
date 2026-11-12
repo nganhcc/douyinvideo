@@ -19,4 +19,4 @@
 ## Comments
 
 - Triển khai một phần: subprocess có timeout 600 giây/lượt và thử tối đa ba lượt với mã 75 hoặc timeout; bản dịch lỗi cấu trúc có giới hạn và lỗi dịch vụ/model không phục hồi dừng sớm; TTS rỗng/im lặng/không hữu hạn được thử lại. Xuất tên đích nguyên tử không ghi đè; kiểm tra codec, kích thước, thời lượng và giải mã trước khi công bố.
-- Chưa nghiệm thu hoàn chỉnh: TTS trong tiến trình chưa có timeout cứng; chưa phân loại và thử lại lỗi tạm thời của mọi công đoạn, chưa kiểm tra clipping/tín hiệu hữu hạn của âm thanh thành phẩm hoặc xác định đáng tin cậy lời TTS thừa/lặp. Cần tiếp tục và kiểm chứng bằng model thật; không đánh dấu các tiêu chí hoàn thành.
+- Chưa nghiệm thu hoàn chỉnh: Chưa phân loại và thử lại lỗi tạm thời của mọi công đoạn hoặc xác định đáng tin cậy lời TTS thừa/lặp. TTS được cô lập với timeout và nạp lại mỗi lượt phụ đề, cần đo chi phí trên máy mục tiêu; âm thanh thành phẩm được kiểm tra clipping/tín hiệu hữu hạn. Cần tiếp tục và kiểm chứng bằng model thật; không đánh dấu các tiêu chí hoàn thành.

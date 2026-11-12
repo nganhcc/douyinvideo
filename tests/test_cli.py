@@ -311,6 +311,8 @@ class SuccessTests(unittest.TestCase):
             whisper.write_text(whisper.read_text().replace("import json,sys\n", "import json,sys,os\nif os.environ.get('RACE_OUTPUT'): open(os.environ['RACE_OUTPUT'], 'w').write('existing')\n"))
             whisper.chmod(0o755)
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
+            voice_file = root / 'vieneu.py'
+            voice_file.write_text(voice_file.read_text().replace(" def infer(self, text, **kw): return", " def infer(self, text, **kw):\n  import os, errno\n  p=os.environ.get('TTS_FAILURE_COUNTER')\n  if p and not os.path.exists(p):\n   open(p, 'w').write('failed once')\n   raise OSError(errno.EAGAIN, 'temporarily unavailable')\n  return"))
             ocr = root / 'ocr.py'
             ocr.write_text("import json,sys; json.dump([{'time':0.5,'blank':True,'boxes':[]},{'time':1.5,'blank':True,'boxes':[]}],sys.stdout)")
             class Handler(BaseHTTPRequestHandler):
@@ -332,7 +334,16 @@ class SuccessTests(unittest.TestCase):
                 self.assertNotEqual(collision.returncode, 0)
                 self.assertEqual(raced.read_text(), 'existing')
                 self.assertNotIn('Video hoàn chỉnh', collision.stdout)
-                result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
+                real_ffmpeg = subprocess.check_output(['which', 'ffmpeg'], text=True).strip()
+                fake_ffmpeg = fake_bin / 'ffmpeg'
+                fake_ffmpeg.write_text("#!/usr/bin/env python3\nimport os,sys,struct\nif 'f32le' in sys.argv and os.environ.get('BAD_AUDIO'):\n open(sys.argv[-1], 'wb').write(struct.pack('<f', float(os.environ['BAD_AUDIO']))*1000); sys.exit(0)\nos.execv(" + repr(real_ffmpeg) + ", [" + repr(real_ffmpeg) + "] + sys.argv[1:])\n")
+                fake_ffmpeg.chmod(0o755)
+                for invalid in ('0', 'nan', '1.1'):
+                    bad = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=dict(env, BAD_AUDIO=invalid), capture_output=True, text=True)
+                    self.assertNotEqual(bad.returncode, 0)
+                    self.assertIn('âm thanh', bad.stderr.lower())
+                    self.assertFalse(output.exists())
+                result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=dict(env, TTS_FAILURE_COUNTER=str(root / 'tts-failed')), capture_output=True, text=True)
             finally:
                 server.shutdown()
                 server.server_close()

@@ -114,6 +114,27 @@ def translate(segments):
     return translations
 
 
+def synthesize_voice(text, path, start, end):
+    # Isolate native inference so a hung runtime can be terminated on timeout.
+    worker = r"""
+import errno, sys
+import numpy as np
+from vieneu import Vieneu
+try:
+    tts = Vieneu(mode='v3turbo', backend='onnx', device='cpu', precision='fp32', threads=5)
+    tts.get_preset_voice('Mai Anh')
+    audio = tts.infer(sys.argv[1], voice='Mai Anh', temperature=0.8)
+    if audio.size == 0 or not np.isfinite(audio).all() or np.max(np.abs(audio)) < 1e-5:
+        print('Giọng rỗng, im lặng hoặc không hữu hạn', file=sys.stderr)
+        sys.exit(75)
+    tts.save(audio, sys.argv[2])
+except OSError as exc:
+    print(str(exc), file=sys.stderr)
+    sys.exit(75 if exc.errno in (errno.EAGAIN, errno.EINTR, errno.ETIMEDOUT) else 1)
+"""
+    run([sys.executable, '-c', worker, text, str(path)], f'Giọng Mai Anh {start:.2f}–{end:.2f}s')
+
+
 def subtitle_image(text, width, height, output, above=None):
     from PIL import Image, ImageDraw, ImageFont
     font_path = os.environ.get('TTVIDEO_FONT', '/System/Library/Fonts/Supplemental/Arial Bold.ttf')
@@ -334,10 +355,6 @@ def process(video, output, model, temp):
     os.environ.setdefault('HF_HUB_CACHE', str(ROOT / '.models' / 'hf-voice'))
     if importlib.metadata.version('vieneu') != '3.7.1':
         raise RuntimeError('Cần vieneu==3.7.1')
-    import numpy as np
-    from vieneu import Vieneu
-    tts = Vieneu(mode='v3turbo', backend='onnx', device='cpu', precision='fp32', threads=5)
-    tts.get_preset_voice('Mai Anh')
 
     clips = []
     previous_end = 0.0
@@ -356,25 +373,24 @@ def process(video, output, model, temp):
             chunks = subtitle_chunks(vietnamese, int(visual['width']), int(visual['height']), temp, index, above)
         except RuntimeError as exc:
             raise RuntimeError(f'Phụ đề {source_start:.2f}–{source_end:.2f}s: {exc}') from exc
-        voices = []
-        for number, chunk in enumerate(chunks):
-            for attempt in range(3):
-                audio = tts.infer(chunk, voice='Mai Anh', temperature=0.8)
-                if audio.size and np.isfinite(audio).all() and np.max(np.abs(audio)) >= 1e-5:
-                    break
-            else:
-                raise RuntimeError(f'Giọng Mai Anh rỗng, im lặng hoặc không hữu hạn tại {source_start:.2f}–{source_end:.2f}s sau 3 lượt')
-            baseline, voice = temp / f'baseline-{index}-{number}.wav', temp / f'voice-{index}-{number}.wav'
-            tts.save(audio, baseline)
-            run(['ffmpeg', '-v', 'error', '-y', '-i', str(baseline), '-af', 'atempo=1.6', str(voice)], 'Điều chỉnh nhịp giọng')
-            voices.append((voice, float(probe(voice)['format']['duration'])))
-        voice_duration = sum(item[1] for item in voices)
-        latest_start = math.floor((duration - voice_duration) * 1000) / 1000
-        start = max(source_start, previous_end, min(source_start + .2, latest_start))
-        start = math.ceil(start * 1000) / 1000
-        end = start + voice_duration
-        if start - source_start > 1.5 or end > duration:
-            raise RuntimeError(f'Không căn được lời thoại {source_start:.2f}–{source_end:.2f}s: giọng Việt {start:.2f}–{end:.2f}s không vừa; không cắt lời')
+        # A fresh synthesis can have a different duration. Retry the whole
+        # utterance, but never overlap speech or alter the chosen 1.6x pace.
+        for alignment_attempt in range(3):
+            voices = []
+            for number, chunk in enumerate(chunks):
+                baseline, voice = temp / f'baseline-{index}-{number}.wav', temp / f'voice-{index}-{number}.wav'
+                synthesize_voice(chunk, baseline, source_start, source_end)
+                run(['ffmpeg', '-v', 'error', '-y', '-i', str(baseline), '-af', 'atempo=1.6', str(voice)], 'Điều chỉnh nhịp giọng')
+                voices.append((voice, float(probe(voice)['format']['duration'])))
+            voice_duration = sum(item[1] for item in voices)
+            latest_start = math.floor((duration - voice_duration) * 1000) / 1000
+            start = max(source_start, previous_end, min(source_start + .2, latest_start))
+            start = math.ceil(start * 1000) / 1000
+            end = start + voice_duration
+            if start - source_start <= 1.5 and end <= duration:
+                break
+        else:
+            raise RuntimeError(f'Không căn được lời thoại {source_start:.2f}–{source_end:.2f}s: giọng Việt {start:.2f}–{end:.2f}s không vừa sau 3 lượt; không cắt lời')
         cues = []
         cue_start = start
         for number, ((voice, voice_length), chunk) in enumerate(zip(voices, chunks)):
@@ -430,6 +446,25 @@ def process(video, output, model, temp):
             or (result_video.get('width'), result_video.get('height')) != (visual.get('width'), visual.get('height'))
             or not math.isfinite(result_duration) or abs(result_duration - duration) > .15):
         raise RuntimeError('Kiểm tra media đầu ra: luồng, codec, kích thước hoặc thời lượng không hợp lệ')
+    # Decode to floating point so NaNs, silence and clipping are checked on the
+    # actual AAC output, without loading a five-minute soundtrack into RAM.
+    samples_path = temp / 'output-audio.f32'
+    run(['ffmpeg', '-v', 'error', '-y', '-i', str(candidate), '-map', '0:a:0', '-f', 'f32le', '-acodec', 'pcm_f32le', str(samples_path)], 'Kiểm tra âm thanh đầu ra')
+    import numpy as np
+    peak = 0.0
+    with samples_path.open('rb') as samples_file:
+        while True:
+            block = samples_file.read(4 * 65536)
+            if not block:
+                break
+            if len(block) % 4:
+                raise RuntimeError('Kiểm tra âm thanh đầu ra: dữ liệu không hợp lệ')
+            samples = np.frombuffer(block, dtype='<f4')
+            if not np.isfinite(samples).all():
+                raise RuntimeError('Kiểm tra âm thanh đầu ra: tín hiệu không hữu hạn')
+            peak = max(peak, float(np.max(np.abs(samples))))
+    if peak < 1e-5 or peak >= 1.0:
+        raise RuntimeError('Kiểm tra âm thanh đầu ra: im lặng hoặc clipping')
     # Hard-link publication is atomic and fails if another process created the
     # destination while processing; candidate and output share a filesystem.
     os.link(candidate, output)
