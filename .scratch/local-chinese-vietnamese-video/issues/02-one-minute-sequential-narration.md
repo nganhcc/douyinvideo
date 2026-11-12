@@ -32,3 +32,9 @@
 - CLI ưu tiên trễ 0,2 giây, nhưng giảm độ trễ khi câu cuối vẫn vừa ở nhịp 1,6×; giữ thứ tự, đo thời lượng từ audio đã tạo và không cắt lời. Thời điểm phát được làm tròn lên mili giây để khớp `adelay` và không chồng đoạn trước. Giới hạn trễ 1,5 giây vẫn là heuristic hiện tại, chưa được chứng minh là phù hợp mọi trường hợp.
 - Test qua CLI dùng model thay thế, ba đoạn và video 6,3 giây: đoạn cuối dài khoảng 1,25 giây bắt đầu ở 5 giây thay vì trễ tới 5,2 giây; kiểm tra âm thanh gần cuối và thời lượng đầu ra. Trước sửa lệnh báo không vừa; sau sửa test thành công. Bộ kiểm thử: 20 test, 4 test model thật bỏ qua vì chưa bật fixture.
 - Bằng chứng này không thay thế việc nghe và đối chiếu clip nhiều câu tự nhiên, không chứng minh chất lượng model hay nghiệm thu đầy đủ ticket. Giữ checklist chưa hoàn thành.
+
+### 2026-11-12 — mẫu lời nói tự nhiên 49,8 giây
+
+- Tạo `/tmp/ttvideo-natural-50.mp4` bằng âm thanh từ `inputs/1.mp4` và nền đen 640×360, 1 fps, dài 49,805 giây. Mẫu kiểm chứng này không có phụ đề gốc hoặc chữ trong cảnh; chỉ âm thanh là nội dung tự nhiên, không kiểm chứng framing của hình gốc.
+- Chạy CLI với Whisper large-v3-turbo, Qwen3:8b local, VieNeu 3.7.1 và PaddleOCR local từ môi trường của repo chính. Whisper nhận 41 đoạn; lệnh dừng tại dịch với lỗi “Dịch không trả đủ bản Việt tương ứng các đoạn lời thoại”, không xuất MP4. Các bước TTS, OCR và ghép không được thực thi trong lần này.
+- Phép gọi chẩn đoán Qwen riêng với toàn bộ 41 đoạn và prompt tương tự trả 39 phần tử, gộp một số đoạn thay vì giữ liên kết một-một. Ví dụ bản dịch có “một nhóm người đang giấu mình trong một cái dừa”, cho thấy chất lượng nghĩa cũng chưa đạt; không suy ra nội dung chính xác chỉ từ ASR hay chuỗi dịch này. Không có bằng chứng đầu/giữa/cuối của đầu ra hoặc chất lượng nghe, và ticket vẫn chưa đạt.
