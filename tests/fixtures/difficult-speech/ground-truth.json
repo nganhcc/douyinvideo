@@ -1,0 +1,18 @@
+{
+  "speech_zh": "今天给大家推荐一个网站",
+  "noisy-matching-caption.mp4": {
+    "caption_zh": "今天给大家推荐一个网站",
+    "construction": "macOS Tingting zh_CN TTS, 170 words/min; deterministic Gaussian noise seed 20, standard deviation 5500 PCM16 units; AAC; synthetic black video at 2 fps",
+    "observed_whisper": "今天给大家推荐你的网站",
+    "observed_uncertain_token": "你的: 0.257",
+    "observed_cli_source": "今天给大家推荐一个网站",
+    "observed_cli_vietnamese": "Hôm nay mình xin giới thiệu một website"
+  },
+  "clear-different-caption.mp4": {
+    "caption_zh": "今天给大家推荐一个网店",
+    "construction": "same clear macOS Tingting zh_CN TTS, 170 words/min; AAC; synthetic black video at 2 fps",
+    "observed_whisper": "今天给大家推荐一个网站",
+    "observed_cli_source": "今天给大家推荐一个网站",
+    "observed_cli_vietnamese": "Hôm nay mình xin giới thiệu một website"
+  }
+}

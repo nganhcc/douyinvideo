@@ -48,3 +48,17 @@ class RealOcrFixtureTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(exists)
         self.assertNotIn('场景文字', result.stdout)
+
+
+@unittest.skipUnless(os.environ.get('TTVIDEO_REAL_DIFFICULT_SPEECH'), 'requires local Whisper, OCR, Qwen3 and voice models')
+class RealDifficultSpeechTests(unittest.TestCase):
+    def test_synthetic_speech_sources(self):
+        fixtures = ROOT / 'tests' / 'fixtures' / 'difficult-speech'
+        for name in ('noisy-matching-caption.mp4', 'clear-different-caption.mp4'):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / 'result.mp4'
+                result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(fixtures / name), '--output', str(output)],
+                                        env=os.environ.copy(), capture_output=True, text=True, timeout=600)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(output.is_file())
+                self.assertIn('今天给大家推荐一个网站 | Việt', result.stdout)
