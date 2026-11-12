@@ -43,9 +43,13 @@ def run(command, stage):
             transient = isinstance(exc, subprocess.TimeoutExpired) or (isinstance(exc, subprocess.CalledProcessError) and exc.returncode == 75)
             if transient and attempt < 2:
                 continue
-            detail = getattr(exc, 'stderr', '') or str(exc)
+            detail = getattr(exc, 'stderr', '') or ''
             if isinstance(detail, bytes):
                 detail = detail.decode(errors='replace')
+            if isinstance(exc, subprocess.TimeoutExpired):
+                detail = f'Hết thời gian {timeout:g}s sau 3 lượt. ' + detail[-700:]
+            elif not detail:
+                detail = str(exc)
             raise RuntimeError(f'{stage}: {detail[-1000:]}') from exc
 
 

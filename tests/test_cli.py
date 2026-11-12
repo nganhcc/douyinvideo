@@ -84,6 +84,7 @@ class CommandTests(unittest.TestCase):
             result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video)], env=env, capture_output=True, text=True, timeout=5)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('không đọc được', result.stderr.lower())
+            self.assertIn('hết thời gian', result.stderr.lower())
             time.sleep(2.1)
             self.assertFalse(marker.exists())
 
