@@ -5,6 +5,7 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -69,6 +70,22 @@ class CommandTests(unittest.TestCase):
             self.assertIn('temporary failure', result.stderr)
             self.assertEqual(counter.read_text(), '3')
             self.assertFalse((root / 'video-vi.mp4').exists())
+
+    def test_timeout_stops_child_processes_and_returns_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video = root / 'video.mp4'
+            video.touch()
+            marker = root / 'leaked'
+            fake = root / 'ffprobe'
+            fake.write_text("#!/usr/bin/env python3\nimport subprocess,sys,time\nsubprocess.Popen([sys.executable,'-c'," + repr("import time; time.sleep(2); open(" + repr(str(marker)) + ",'w').write('leaked')") + "])\ntime.sleep(30)\n")
+            fake.chmod(0o755)
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_STAGE_TIMEOUT='0.2')
+            result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video)], env=env, capture_output=True, text=True, timeout=5)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('không đọc được', result.stderr.lower())
+            time.sleep(2.1)
+            self.assertFalse(marker.exists())
 
     def test_missing_model_fails_without_publishing_output(self):
         with tempfile.TemporaryDirectory() as directory:

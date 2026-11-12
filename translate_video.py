@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -18,11 +19,26 @@ ROOT = Path(__file__).resolve().parent
 
 
 def run(command, stage):
-    # EX_TEMPFAIL and timeouts are explicitly recoverable. Other process failures
-    # (bad input, missing executable, codec/model errors) are not retried.
+    # Kill the whole process group: OCR can spawn ffmpeg, which otherwise keeps
+    # the captured pipes open after its parent times out.
+    timeout = float(os.environ.get('TTVIDEO_STAGE_TIMEOUT', '600'))
+    if not math.isfinite(timeout) or not 0 < timeout <= 600:
+        raise RuntimeError('TTVIDEO_STAGE_TIMEOUT phải lớn hơn 0 và không quá 600 giây')
     for attempt in range(3):
         try:
-            return subprocess.run(command, check=True, capture_output=True, text=True, timeout=600)
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+            try:
+                stdout, stderr = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.communicate()
+                raise
+            if process.returncode:
+                raise subprocess.CalledProcessError(process.returncode, command, stdout, stderr)
+            return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
             transient = isinstance(exc, subprocess.TimeoutExpired) or (isinstance(exc, subprocess.CalledProcessError) and exc.returncode == 75)
             if transient and attempt < 2:
