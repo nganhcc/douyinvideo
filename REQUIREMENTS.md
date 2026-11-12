@@ -28,7 +28,7 @@ Các yêu cầu sản phẩm bên dưới đã được người dùng xác nh�
 - Khi không nghe rõ đoạn quan trọng hoặc không thể căn vừa lời Việt: tự thử lại; nếu vẫn thất bại thì dừng xuất bản cuối và báo đoạn gặp lỗi. Không bịa lời, cắt mất ý hoặc cho các câu chồng nhau (Q18).
 - Chạy bằng một lệnh nhận đường dẫn file đầu vào, tự xử lý và xuất MP4 có giọng đọc và phụ đề Việt. Giữ tỷ lệ khung hình và độ phân giải gốc khi phù hợp (Q19).
 - Thử giọng Mai Anh trước. Nhịp đọc cần nhanh nhất có thể trong khi người nghe vẫn hiểu; tốc độ giữa các câu không được chênh lệch quá nhiều. Không khóa cứng ở 1,5×; mức nhanh và khoảng dao động chấp nhận được sẽ chọn bằng nghe thử.
-- Sau khi nghe ba mẫu Mai Anh 1,5×/1,6×/1,7×, người dùng chọn **Mai Anh ở 1,7×** làm nhịp mặc định. Hệ số này tính so với bản TTS gốc của phép thử, không phải giọng Trung hoặc video tham chiếu. Giữ nhịp quanh mức đã chọn và chỉ điều chỉnh nhẹ để căn câu; chưa chốt khoảng dao động bằng số.
+- Sau khi nghe ba mẫu Mai Anh 1,5×/1,6×/1,7×, người dùng ban đầu chọn **Mai Anh ở 1,7×**, sau đó điều chỉnh nhịp mặc định thành **1,6×**. Hệ số này tính so với bản TTS gốc của phép thử, không phải giọng Trung hoặc video tham chiếu. Giữ nhịp quanh mức đã chọn và chỉ điều chỉnh nhẹ để căn câu; chưa chốt khoảng dao động bằng số.
 
 ## Video tham chiếu
 
@@ -39,7 +39,7 @@ Các yêu cầu sản phẩm bên dưới đã được người dùng xác nh�
 
 ## Các điểm cần kiểm chứng bằng mẫu thử
 
-- Đã nghe thử và chọn Mai Anh 1,7×; cần kiểm chứng nhịp này khi căn câu trong video thực tế và giữ tốc độ tương đối đều.
+- Đã nghe thử và chọn Mai Anh 1,6×; cần kiểm chứng nhịp này khi căn câu trong video thực tế và giữ tốc độ tương đối đều.
 - Đo lỗi nhận dạng tiếng Trung, bản dịch, thời gian chạy và bộ nhớ trên máy local.
 - Kiểm tra phụ đề không chồng thời gian, không che phụ đề Trung và không vượt khung hình với cả video dọc và ngang.
 - Kiểm tra cơ chế tự thử lại, báo lỗi và giữ đồng bộ âm thanh/phụ đề trên video ≤ 1 phút, sau đó video 5 phút.
@@ -47,4 +47,4 @@ Các yêu cầu sản phẩm bên dưới đã được người dùng xác nh�
 ## Giới hạn chưa được xác nhận
 
 - Chưa cam kết hỗ trợ mọi định dạng hoặc thời lượng không giới hạn.
-- Đã chọn giọng Mai Anh và nhịp mặc định 1,7× từ phép thử local. Các model ASR/dịch/OCR và thông số độ trễ, âm lượng, kích thước chữ vẫn cần kiểm chứng.
+- Đã chọn giọng Mai Anh và nhịp mặc định 1,6× từ phép thử local. Các model ASR/dịch/OCR và thông số độ trễ, âm lượng, kích thước chữ vẫn cần kiểm chứng.

@@ -7,7 +7,7 @@
 - `mai-anh-1.5x.mp3`, `mai-anh-1.6x.mp3`, `mai-anh-1.7x.mp3`: cùng một bản tổng hợp gốc, chỉ khác hệ số `atempo` của FFmpeg.
 - `metadata.json`: phiên bản, thời lượng và thông tin lần chạy.
 
-Các hệ số tốc độ so với giọng TTS gốc, không phải tốc độ đã đo của video tham chiếu. Người dùng đã nghe thử và chọn **1,7×** làm nhịp mặc định. Mục tiêu khi ghép video là giữ khoảng dao động hẹp giữa các câu; chưa chốt khoảng này bằng số.
+Các hệ số tốc độ so với giọng TTS gốc, không phải tốc độ đã đo của video tham chiếu. Người dùng ban đầu chọn **1,7×** sau khi nghe thử, sau đó điều chỉnh nhịp mặc định thành **1,6×**. Mục tiêu khi ghép video là giữ khoảng dao động hẹp giữa các câu; chưa chốt khoảng này bằng số.
 
 Tạo lại trên môi trường hiện tại:
 

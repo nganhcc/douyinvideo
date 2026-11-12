@@ -14,7 +14,7 @@ Sau khi chuẩn bị model, ví dụ ở workspace hiện tại:
 HF_HUB_CACHE="$PWD/.models/hf-voice" .venv-voice/bin/python translate_video.py inputs/clip.mp4 --output outputs/clip-vi.mp4
 ```
 
-Không ghi đè file đã tồn tại. Chạy với model đã chuẩn bị không yêu cầu kết nối mạng; luồng offline toàn bộ vẫn cần kiểm chứng bằng cách chặn mạng. Bản ghi nhận dạng và dịch được in ra để đối chiếu. Khi thất bại, file tạm bị xóa và không công bố MP4 thành công. Phụ đề là chữ vàng đậm viết hoa, cố định gần đáy; giọng Mai Anh dùng `atempo=1.7` so với waveform TTS gốc, nền gốc được hạ xuống 18%. Chưa có xác nhận nghe về cân bằng âm lượng, chất lượng dịch hay phụ đề trên nhiều tỷ lệ khung hình.
+Không ghi đè file đã tồn tại. Chạy với model đã chuẩn bị không yêu cầu kết nối mạng; luồng offline toàn bộ vẫn cần kiểm chứng bằng cách chặn mạng. Bản ghi nhận dạng và dịch được in ra để đối chiếu. Khi thất bại, file tạm bị xóa và không công bố MP4 thành công. Phụ đề là chữ vàng đậm viết hoa, cố định gần đáy; giọng Mai Anh dùng `atempo=1.6` so với waveform TTS gốc, nền gốc được hạ xuống 18%. Chưa có xác nhận nghe về cân bằng âm lượng, chất lượng dịch hay phụ đề trên nhiều tỷ lệ khung hình.
 
 Kiểm thử tự động (thử thành công dùng các bộ thay thế cục bộ cho ba model, không chứng minh chất lượng inference):
 
@@ -22,4 +22,4 @@ Kiểm thử tự động (thử thành công dùng các bộ thay thế cục b
 .venv-voice/bin/python -m unittest discover -s tests -v
 ```
 
-Để nghiệm thu, dùng clip tiếng Trung rõ lời một câu 10–20 giây, không có phụ đề gốc; chạy lệnh trên với model thật, đối chiếu nội dung với bản chuẩn độc lập, nghe giọng so với mẫu Mai Anh 1,7×, xem phụ đề, kiểm tra thời lượng/framing và giải mã MP4. Lặp lại khi chặn mạng; ghi lại phiên bản whisper.cpp, digest model Whisper và Qwen, thời gian xử lý và các giới hạn quan sát được.
+Để nghiệm thu, dùng clip tiếng Trung rõ lời một câu 10–20 giây, không có phụ đề gốc; chạy lệnh trên với model thật, đối chiếu nội dung với bản chuẩn độc lập, nghe giọng so với mẫu Mai Anh 1,6×, xem phụ đề, kiểm tra thời lượng/framing và giải mã MP4. Lặp lại khi chặn mạng; ghi lại phiên bản whisper.cpp, digest model Whisper và Qwen, thời gian xử lý và các giới hạn quan sát được.

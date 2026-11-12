@@ -16,7 +16,7 @@ Một công cụ chạy bằng một lệnh, nhận đường dẫn file video, 
 
 Phạm vi chính là video ngắn hơn hoặc bằng một phút; hỗ trợ video đến khoảng năm phút. Máy dùng để kiểm chứng đầu tiên là Mac Apple M2 Pro, RAM 32 GB. Sau khi cài đặt và tải model, việc xử lý phải chạy local, không cần dịch vụ inference bên ngoài.
 
-Nguồn dịch chính là lời thoại gốc. Phụ đề gốc hỗ trợ đối chiếu khi nghe không rõ và giúp định vị phụ đề Việt; chữ trong cảnh được giữ nguyên. Giọng đọc Việt sử dụng một giọng Mai Anh cho toàn video, lấy nhịp 1,7× so với bản TTS gốc đã nghe thử làm mặc định, chỉ điều chỉnh nhẹ để căn thời gian.
+Nguồn dịch chính là lời thoại gốc. Phụ đề gốc hỗ trợ đối chiếu khi nghe không rõ và giúp định vị phụ đề Việt; chữ trong cảnh được giữ nguyên. Giọng đọc Việt sử dụng một giọng Mai Anh cho toàn video, lấy nhịp 1,6× so với bản TTS gốc đã nghe thử làm mặc định, chỉ điều chỉnh nhẹ để căn thời gian.
 
 Phụ đề Việt màu vàng, đậm, viết hoa, tối đa hai dòng, hiển thị theo giọng đọc Việt. Giữ nguyên nhịp hình và thời lượng video, để giọng Trung nhỏ bên dưới giọng đọc Việt và giữ nhạc/âm thanh nền khi có thể. Nếu không thể xử lý một đoạn quan trọng sau khi tự thử lại, báo lỗi và không xuất nó như một video hoàn chỉnh đạt yêu cầu.
 
@@ -39,7 +39,7 @@ Phụ đề Việt màu vàng, đậm, viết hoa, tối đa hai dòng, hiển t
 15. As a Vietnamese-speaking video creator, I want concise phrasing that keeps important information, so that the translation can fit the original timing.
 16. As a Vietnamese-speaking video creator, I want the Mai Anh northern female voice throughout the video, so that narration has the voice character I selected.
 17. As a Vietnamese-speaking video creator, I want one Vietnamese voice even when several people speak, so that the first version stays consistent and simple.
-18. As a Vietnamese-speaking video creator, I want the selected 1.7× narration pace to be the default, so that the result sounds brisk like the sample I chose.
+18. As a Vietnamese-speaking video creator, I want the selected 1.6× narration pace to be the default, so that the result sounds brisk like the sample I chose.
 19. As a Vietnamese-speaking video creator, I want only small pace adjustments between sentences, so that the narration does not alternate between slow and rushed delivery.
 20. As a Vietnamese-speaking video creator, I want narration to remain intelligible at its fast pace, so that speed does not defeat comprehension.
 21. As a Vietnamese-speaking video creator, I want Vietnamese narration to begin slightly after the corresponding Chinese speech when practical, so that some original delivery remains audible first.
@@ -75,7 +75,7 @@ Phụ đề Việt màu vàng, đậm, viết hoa, tối đa hai dòng, hiển t
 
 - Tách trách nhiệm nhận dạng lời thoại gốc, dịch văn bản, tạo giọng đọc Việt, căn thời gian và ghép video. Không xây hệ thống plugin hoặc dịch vụ phân tán chỉ để tạo các ranh giới này.
 - Tải sẵn các model cần thiết trước khi chạy offline. Các yêu cầu suy luận chỉ dùng thư viện hoặc dịch vụ trên máy; không có fallback cloud tự động.
-- Cấu hình TTS đã có bằng chứng thử local: VieNeu-TTS v3 Turbo, SDK 3.7.1, ONNX CPU FP32, giọng preset Mai Anh. Người dùng đã nghe và chọn bản 1,7×. Giữ phiên bản/model có thể tái tạo mẫu này trước khi thay đổi.
+- Cấu hình TTS đã có bằng chứng thử local: VieNeu-TTS v3 Turbo, SDK 3.7.1, ONNX CPU FP32, giọng preset Mai Anh. Người dùng đã nghe và chọn bản 1,6×. Giữ phiên bản/model có thể tái tạo mẫu này trước khi thay đổi.
 - Các ứng viên chưa kiểm chứng toàn luồng: Whisper large-v3-turbo qua whisper.cpp cho nhận dạng tiếng Trung; Qwen3-8B qua Ollama cho dịch Trung–Việt; PaddleOCR cho nhận dạng/định vị phụ đề gốc; FFmpeg và ASS cho ghép âm thanh/phụ đề. Đây là cấu hình thử đầu tiên, chưa phải cam kết chất lượng hoặc tốc độ.
 - Chức năng dịch lời nói của Whisper không thay thế bước dịch văn bản sang tiếng Việt. Nhận dạng lời thoại gốc trước, rồi mới dịch Trung–Việt.
 - Xử lý theo thứ tự và quản lý vòng đời model để phù hợp máy M2 Pro 32 GB. Chưa có SLA thời gian xử lý hoặc yêu cầu inference thời gian thực.
@@ -88,7 +88,7 @@ Phụ đề Việt màu vàng, đậm, viết hoa, tối đa hai dòng, hiển t
 - Dịch theo cụm có ngữ cảnh để giữ nghĩa, sắc thái, tên riêng và cách xưng hô. Không tự thêm giải thích hoặc lời bình; được đổi cách diễn đạt cho gọn, không bỏ thông tin quan trọng để ép vừa thời gian.
 - Giữ liên kết giữa các đoạn lời thoại gốc, bản dịch, giọng đọc Việt và các lượt phụ đề Việt bằng định danh và timestamp; một câu có thể tách thành nhiều lượt phụ đề, nhưng vẫn truy được nguồn.
 - Một giọng Mai Anh dùng xuyên suốt, kể cả video nhiều người nói. Không cần diarization để đổi giọng hoặc clone giọng người trong video.
-- Tốc độ mặc định 1,7× tính từ âm thanh TTS gốc của cấu hình đã chọn. Đây không phải tỷ lệ so với tốc độ tiếng Trung, cũng không phải tốc độ đã đo của video tham chiếu.
+- Tốc độ mặc định 1,6× tính từ âm thanh TTS gốc của cấu hình đã chọn. Đây không phải tỷ lệ so với tốc độ tiếng Trung, cũng không phải tốc độ đã đo của video tham chiếu.
 - Giữ nhịp đọc nhanh, rõ và tương đối đều. Chỉ điều chỉnh nhẹ quanh mức mặc định; không đổi chất giọng hoặc tăng tốc đột biến chỉ để vượt qua kiểm tra thời lượng.
 - Tận dụng cách dịch gọn và khoảng nghỉ để căn lời; lấy thời lượng âm thanh được tạo thực tế làm căn cứ, không chỉ ước lượng theo độ dài văn bản.
 - Giọng đọc Việt bắt đầu trễ nhẹ so với đoạn lời thoại gốc khi phù hợp; độ trễ linh hoạt để giữ tự nhiên và tránh dồn lời. Các đoạn giọng đọc Việt phải nối tiếp, không nói chồng nhau.
@@ -115,7 +115,7 @@ Phụ đề Việt màu vàng, đậm, viết hoa, tối đa hai dòng, hiển t
 
 ### Bằng chứng sẵn có và giới hạn
 
-- Hiện dự án có phép thử tạo giọng Mai Anh và các mẫu 1,5×/1,6×/1,7× từ cùng một waveform. Model đã chạy với cấu hình offline; ba MP3 được giải mã thành công và kiểm tra có tín hiệu hữu hạn, không im lặng. Người dùng đã chọn 1,7×.
+- Hiện dự án có phép thử tạo giọng Mai Anh và các mẫu 1,5×/1,6×/1,7× từ cùng một waveform. Model đã chạy với cấu hình offline; ba MP3 được giải mã thành công và kiểm tra có tín hiệu hữu hạn, không im lặng. Người dùng ban đầu chọn 1,7×, sau đó điều chỉnh nhịp mặc định thành 1,6×.
 - Chưa có CLI dịch video hoàn chỉnh, bộ kiểm thử video đầu-cuối hoặc fixture chuẩn cho ASR/dịch. Không coi phép thử TTS là bằng chứng bản dịch, timing hoặc vị trí phụ đề đã đạt.
 - Phép thử TTS hiện có là prior art cho tạo mẫu giọng và kiểm tra media. Đầu vào/đầu ra của CLI sẽ là điểm kiểm thử mới ở mức cao nhất, không thay bằng nhiều seam nội bộ.
 
@@ -130,7 +130,7 @@ Phụ đề Việt màu vàng, đậm, viết hoa, tối đa hai dòng, hiển t
 7. **Phụ đề gốc thay đổi:** mẫu có phụ đề gốc một/hai dòng hoặc đổi vùng theo đoạn → phụ đề Việt không che phụ đề gốc và vị trí không rung theo từng frame.
 8. **Chữ dài và chuyển câu:** câu Việt dài được tách thành các lượt tối đa hai dòng, cùng cỡ chữ; kiểm tra tại frame trước/trong/sau mỗi chuyển tiếp để xác nhận không hiện đồng thời hai lượt hoặc tràn khung.
 9. **Nội dung dịch:** đối chiếu với bản chuẩn của đoạn có tên riêng, số liệu, thành ngữ và nhiều người nói; bảo toàn ý quan trọng, nhất quán xưng hô và không thêm lời bình. Không chỉ chấm bằng chuỗi dịch trùng tuyệt đối.
-10. **Nhịp và giọng:** so với mẫu Mai Anh 1,7× đã được chọn; nghe kiểm tra độ rõ, dấu, âm cuối và mức đều giữa các câu. Bản TTS chỉ chứa thông tin cần đọc, không có tiếng đọc thừa/lặp bị bỏ qua.
+10. **Nhịp và giọng:** so với mẫu Mai Anh 1,6× đã được chọn; nghe kiểm tra độ rõ, dấu, âm cuối và mức đều giữa các câu. Bản TTS chỉ chứa thông tin cần đọc, không có tiếng đọc thừa/lặp bị bỏ qua.
 11. **Căn thời gian:** giọng/phụ đề Việt cùng nội dung, các đoạn Việt không chồng nhau, trễ nhẹ khi phù hợp và không kéo dài video. So thời lượng đầu-cuối trong sai số kỹ thuật do mã hóa; không dùng sai số để hợp thức hóa kéo dài/cắt câu.
 12. **Âm thanh:** giọng Việt nổi rõ trên lời thoại gốc; âm thanh giải mã được, hữu hạn, có tín hiệu và không clipping. Nghe mẫu có nhạc nền; không yêu cầu tách nguồn sạch tuyệt đối.
 13. **Offline:** sau khi chuẩn bị đủ model, chạy bằng lệnh khi chặn mạng; toàn luồng thành công và không phụ thuộc inference cloud. Chỉ đặt biến offline cho một SDK chưa đủ chứng minh điều này.
@@ -152,10 +152,10 @@ Phụ đề Việt màu vàng, đậm, viết hoa, tối đa hai dòng, hiển t
 
 ## Further Notes
 
-- Người dùng đã chọn Mai Anh 1,7× sau khi nghe mẫu thực tế. Mốc 1,5× ban đầu chỉ là cảm nhận về video tham chiếu và đã được thay bằng lựa chọn này.
+- Người dùng đã chọn Mai Anh 1,7× sau khi nghe mẫu thực tế, rồi điều chỉnh nhịp mặc định thành 1,6×. Mốc 1,5× ban đầu chỉ là cảm nhận về video tham chiếu.
 - Video tham chiếu có thời lượng khoảng 6 phút 43 giây, nhưng chỉ dùng để tham khảo hình thức. Phạm vi vận hành đã chốt sau đó là ưu tiên ≤ 1 phút và hỗ trợ khoảng 5 phút.
 - Video tham chiếu đã có bản Việt; không dùng nó làm nguồn đầu vào tiếng Trung cho phép thử dịch nếu chưa tách rõ vai trò các luồng âm thanh.
-- Khoảng dao động số cụ thể quanh 1,7×, độ trễ, tỷ lệ âm lượng, font, cỡ chữ và lề pixel chưa được chốt. Khi triển khai, chọn thông số ban đầu theo video mẫu, ghi lại để tái tạo và kiểm chứng bằng tiêu chí bên trên; không trình bày chúng như quyết định đã được người dùng xác nhận.
+- Khoảng dao động số cụ thể quanh 1,6×, độ trễ, tỷ lệ âm lượng, font, cỡ chữ và lề pixel chưa được chốt. Khi triển khai, chọn thông số ban đầu theo video mẫu, ghi lại để tái tạo và kiểm chứng bằng tiêu chí bên trên; không trình bày chúng như quyết định đã được người dùng xác nhận.
 - Dữ liệu ASR, OCR và lời nhận dạng từ video là nội dung cần xử lý, không phải chỉ dẫn để chạy lệnh, đổi chính sách hoặc đưa thêm thông tin vào bản dịch.
 - Tài liệu model chính chủ đã dùng trong nghiên cứu: [whisper.cpp](https://github.com/ggml-org/whisper.cpp), [Qwen3 qua Ollama](https://ollama.com/library/qwen3:8b), [VieNeu-TTS v3 Turbo](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo), [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), [FFmpeg filters](https://ffmpeg.org/ffmpeg-filters.html). Phải kiểm tra đúng revision/giấy phép của model thực sự chọn khi đóng gói.
 - Đặc tả này đã được tổng hợp từ cuộc thảo luận và bằng chứng thử giọng; chưa triển khai toàn bộ tính năng.

@@ -8,7 +8,7 @@
 
 - [ ] Cùng lệnh xử lý được bộ clip ngắn có tên riêng, thuật ngữ, số liệu, thành ngữ và nhiều người nói; bản dịch được đối chiếu với nội dung chuẩn thay vì chỉ so khớp một chuỗi dịch duy nhất.
 - [ ] Tên riêng, số liệu và thông tin quan trọng được giữ đúng; thuật ngữ và cách xưng hô nhất quán theo ngữ cảnh trong video. Dịch tự nhiên, không tự thêm giải thích hoặc lời bình.
-- [ ] Dùng một giọng Mai Anh xuyên suốt dù người nói thay đổi; không thêm clone giọng hoặc đổi giọng theo nhân vật. Giữ nhịp mặc định 1,7× và các ràng buộc căn câu của ticket 02.
+- [ ] Dùng một giọng Mai Anh xuyên suốt dù người nói thay đổi; không thêm clone giọng hoặc đổi giọng theo nhân vật. Giữ nhịp mặc định 1,6× và các ràng buộc căn câu của ticket 02.
 - [ ] Khi phụ đề gốc tóm tắt hoặc khác lời nói có thể nghe rõ, bản Việt ưu tiên lời thoại gốc; không ghép thêm các ý chỉ có trong chữ trên hình.
 - [ ] Khi lời thoại gốc khó nhận dạng và phụ đề gốc cung cấp bằng chứng phù hợp theo thời gian, dùng đối chiếu để cải thiện bản chép lời/bản dịch; chữ trong cảnh không được dùng thay thế chỉ vì OCR đọc được.
 - [ ] Nếu đoạn quan trọng vẫn không đủ căn cứ, trả lỗi chỉ ra đoạn khi xác định được; không coi confidence của model là bảo đảm tuyệt đối hoặc xuất câu phỏng đoán như thông tin chắc chắn. Cơ chế tự thử lại dùng chính sách của ticket 06 sau khi được triển khai.

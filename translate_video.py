@@ -107,7 +107,7 @@ def process(video, output, model, temp):
         raise RuntimeError('Giọng Mai Anh rỗng, im lặng hoặc không hữu hạn')
     baseline, voice = temp / 'baseline.wav', temp / 'voice.wav'
     tts.save(audio, baseline)
-    run(['ffmpeg', '-v', 'error', '-y', '-i', str(baseline), '-af', 'atempo=1.7', str(voice)], 'Điều chỉnh nhịp giọng')
+    run(['ffmpeg', '-v', 'error', '-y', '-i', str(baseline), '-af', 'atempo=1.6', str(voice)], 'Điều chỉnh nhịp giọng')
     voice_duration = float(probe(voice)['format']['duration'])
     end = start + voice_duration
     if end > duration - .1:
