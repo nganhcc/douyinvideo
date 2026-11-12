@@ -302,7 +302,8 @@ def reconcile_unclear_speech(fragments, frames, height, regions):
                 if matcher.ratio() < .65:
                     continue
                 affected = [i for tag, a, b, _, _ in matcher.get_opcodes() if tag != 'equal' for i in range(a, b)]
-                if len(affected) >= 2 or any(.3 <= confidence[i] < .7 for i in affected):
+                if ((len(affected) >= 2 and not all(i in uncertain for i in affected))
+                        or any(.3 <= confidence[i] < .7 for i in affected)):
                     disagreements.setdefault(candidate, set()).add(float(frame['time']))
         if any(len(times) >= 2 for times in disagreements.values()):
             raise RuntimeError(f'Lời thoại và phụ đề gốc bất đồng tại {start:.2f}–{end:.2f}s, không đủ căn cứ chọn nội dung')
