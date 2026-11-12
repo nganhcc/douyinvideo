@@ -77,11 +77,12 @@ class SuccessTests(unittest.TestCase):
                     self.rfile.read(int(self.headers['Content-Length']))
                     Handler.calls += 1
                     # A malformed first answer must be retried, not published.
-                    translations = [{'id': 1, 'translation': 'Mot'}] if Handler.calls == 1 else [
-                        {'id': 3, 'translation': 'Ba'}, {'id': 1, 'translation': 'Mot'}, {'id': 2, 'translation': 'Hai'}]
+                    translations = [{'id': 3, 'translation': 'Ba'}, {'id': 1, 'translation': 'Mot'}, {'id': 2, 'translation': 'Hai'}]
+                    # JSON objects can contain duplicate IDs; silently keeping the last loses a segment.
+                    content = '{"1":"Wrong","1":"Mot","2":"Hai","3":"Ba"}' if Handler.calls == 1 else json.dumps(translations)
                     self.send_response(200)
                     self.end_headers()
-                    self.wfile.write(json.dumps({'message': {'content': json.dumps(translations)}}).encode())
+                    self.wfile.write(json.dumps({'message': {'content': content}}).encode())
                 def log_message(self, *args): pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()

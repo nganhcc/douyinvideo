@@ -29,6 +29,15 @@ def probe(path):
     return json.loads(result.stdout)
 
 
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f'JSON có khóa trùng: {key}')
+        result[key] = value
+    return result
+
+
 def translate(segments):
     # Small batches reduce dropped or merged fragments. IDs bind every translation
     # to its source; neighboring fragments provide context without being translated.
@@ -58,7 +67,7 @@ def translate(segments):
             try:
                 with urllib.request.urlopen(request, timeout=600) as response:
                     previous_answer = json.load(response)['message']['content'].strip()
-                    result = json.loads(previous_answer)
+                    result = json.loads(previous_answer, object_pairs_hook=unique_json_object)
                 if isinstance(result, dict):
                     if not all(isinstance(key, str) and key.isdigit() and str(int(key)) == key for key in result):
                         raise ValueError(error)
