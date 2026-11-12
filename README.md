@@ -1,0 +1,25 @@
+# Dịch một clip tiếng Trung
+
+Bản thử đầu tiên chỉ dành cho clip rõ lời, một câu, không có phụ đề gốc và có đủ khoảng trống cho lời Việt. Chưa kiểm chứng chất lượng toàn luồng bằng model thật; không coi video được tạo là bằng chứng bản dịch chính xác. Bản này dừng nếu lời đọc không vừa video hoặc phụ đề không vừa hai dòng, chưa hỗ trợ chia phụ đề thành nhiều lượt, tự thử lại, hoặc kiểm tra độ tin cậy nhận dạng.
+
+## Chuẩn bị
+
+- FFmpeg/ffprobe có `libx264`, `aac`, filter `overlay`, `atempo`, `amix`, `alimiter`; `whisper-cli` của whisper.cpp và model `ggml-large-v3-turbo.bin` tại `.models/whisper/`, hoặc đặt `TTVIDEO_WHISPER_MODEL` tới model đó.
+- Ollama chạy trên máy tại `127.0.0.1:11434`, tải sẵn `qwen3:8b`. Lệnh chỉ gửi yêu cầu tới loopback, không tự gọi cloud. Có thể đổi cổng loopback qua `TTVIDEO_OLLAMA_PORT`.
+- Python với `vieneu==3.7.1`, NumPy và Pillow. Chuẩn bị sẵn VieNeu-TTS v3 Turbo ONNX CPU FP32 và codec vào cache materialize `.models/hf-voice`, hoặc trỏ `HF_HUB_CACHE` tới cache tương đương. Chi tiết revision và tránh symlink: [mẫu giọng Mai Anh](outputs/voice-tests/mai-anh/README.md). Cần font Arial Bold của macOS hoặc đặt `TTVIDEO_FONT` tới font TrueType hỗ trợ tiếng Việt.
+
+Sau khi chuẩn bị model, ví dụ ở workspace hiện tại:
+
+```sh
+HF_HUB_CACHE="$PWD/.models/hf-voice" .venv-voice/bin/python translate_video.py inputs/clip.mp4 --output outputs/clip-vi.mp4
+```
+
+Không ghi đè file đã tồn tại. Chạy với model đã chuẩn bị không yêu cầu kết nối mạng; luồng offline toàn bộ vẫn cần kiểm chứng bằng cách chặn mạng. Bản ghi nhận dạng và dịch được in ra để đối chiếu. Khi thất bại, file tạm bị xóa và không công bố MP4 thành công. Phụ đề là chữ vàng đậm viết hoa, cố định gần đáy; giọng Mai Anh dùng `atempo=1.7` so với waveform TTS gốc, nền gốc được hạ xuống 18%. Chưa có xác nhận nghe về cân bằng âm lượng, chất lượng dịch hay phụ đề trên nhiều tỷ lệ khung hình.
+
+Kiểm thử tự động (thử thành công dùng các bộ thay thế cục bộ cho ba model, không chứng minh chất lượng inference):
+
+```sh
+.venv-voice/bin/python -m unittest discover -s tests -v
+```
+
+Để nghiệm thu, dùng clip tiếng Trung rõ lời một câu 10–20 giây, không có phụ đề gốc; chạy lệnh trên với model thật, đối chiếu nội dung với bản chuẩn độc lập, nghe giọng so với mẫu Mai Anh 1,7×, xem phụ đề, kiểm tra thời lượng/framing và giải mã MP4. Lặp lại khi chặn mạng; ghi lại phiên bản whisper.cpp, digest model Whisper và Qwen, thời gian xử lý và các giới hạn quan sát được.
