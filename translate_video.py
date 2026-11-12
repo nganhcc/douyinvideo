@@ -257,11 +257,12 @@ def subtitle_chunks(text, width, height, temp, index, above):
 
 
 class OCRFrames:
-    """Indexed OCR records on disk, including one record per timestamp."""
+    """Indexed OCR observations; sampled records never imply intervening coverage."""
     def __init__(self, path):
         self.db = sqlite3.connect(path)
         self.db.execute('CREATE TABLE frames (time REAL, data TEXT)')
         self.count = 0
+        self.scope = 'legacy'
 
     def append(self, frame):
         self.db.execute('INSERT INTO frames VALUES (?, ?)', (float(frame['time']), json.dumps(frame, ensure_ascii=False)))
@@ -293,6 +294,41 @@ class OCRMatches:
         return self.db.execute('SELECT time, top, text, matched, outside FROM matches WHERE time >= ? AND time <= ? ORDER BY rowid', (start, end))
 
 
+def ocr_manifest(segments, duration):
+    """Bounded requests; frame selection uses decoded timestamps in the worker."""
+    samples = {}
+    def add(timestamp, purpose):
+        timestamp = min(max(0.0, timestamp), duration)
+        purposes = samples.setdefault(timestamp, [])
+        if purpose not in purposes:
+            purposes.append(purpose)
+    first = segments[0]['offsets']['from'] / 1000
+    for delay in (.5, 2):
+        add(first + delay, 'position')
+    for timestamp in range(30, math.ceil(duration), 30):
+        add(float(timestamp), 'position')
+    uncertain = []
+    for segment in segments:
+        probabilities = [token.get('p') for token in segment.get('tokens', [])
+                         if isinstance(token.get('text'), str) and not token['text'].startswith('[_')
+                         and isinstance(token.get('p'), (int, float)) and math.isfinite(token['p'])
+                         and 0 <= token['p'] < .6]
+        if probabilities:
+            uncertain.append((min(probabilities), segment['offsets']['from'] / 1000,
+                              segment['offsets']['to'] / 1000))
+    extra = 0
+    for _, start, end in sorted(uncertain):
+        reusable = next((t for t in sorted(samples) if start <= t <= end), None)
+        if reusable is not None:
+            add(reusable, 'content')
+        elif extra < 3:
+            add((start + end) / 2, 'content')
+            extra += 1
+    return {'version': 1, 'scope': 'sampled', 'duration': duration,
+            'extra_budget': 3, 'extra_samples': extra,
+            'samples': [{'time': t, 'purposes': purposes} for t, purposes in sorted(samples.items())]}
+
+
 def locate_subtitles(video, segments, duration, visual, temp):
     # OCR is local and must be prepared before running the video command.
     command = os.environ.get('TTVIDEO_OCR_COMMAND')
@@ -304,17 +340,38 @@ def locate_subtitles(video, segments, duration, visual, temp):
     timeout = float(os.environ.get('TTVIDEO_OCR_TIMEOUT', str(min(172800, max(600, duration * 360)))))
     if not math.isfinite(timeout) or not 0 < timeout <= 172800:
         raise RuntimeError('TTVIDEO_OCR_TIMEOUT phải lớn hơn 0 và không quá 172800 giây')
-    result = run(executable + [str(video), str(duration), str(temp)], 'Định vị phụ đề gốc', timeout=timeout, attempts=1, progress=True)
+    manifest = ocr_manifest(segments, duration)
+    manifest_path = temp / 'ocr-manifest.json'
+    manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+    print(f"OCR requested samples={len(manifest['samples'])} extra={manifest['extra_samples']}/3", file=sys.stderr, flush=True)
+    result = run(executable + [str(video), str(duration), str(temp), str(manifest_path)], 'Định vị phụ đề gốc', timeout=timeout, attempts=1, progress=True)
     result_data = json.loads(result.stdout)
     frames = OCRFrames(temp / 'ocr.sqlite')
     if isinstance(result_data, dict):
         path = temp / 'ocr-frames.jsonl'
         count = result_data.get('count')
+        sampled = result_data.get('scope') == 'sampled' or 'version' in result_data
+        if sampled:
+            frames.scope = 'sampled'
+            if (result_data.get('version') != 1 or result_data.get('scope') != 'sampled'
+                    or result_data.get('requested_count') != len(manifest['samples'])
+                    or type(count) is not int or not 0 < count <= len(manifest['samples'])):
+                raise RuntimeError('Ngân sách/kết quả OCR lấy mẫu không hợp lệ')
+        elif not command:
+            raise RuntimeError('Worker OCR phải trả phạm vi lấy mẫu có phiên bản')
         if result_data.get('jsonl') != str(path) or type(count) is not int or count <= 0 or not path.is_file():
             raise RuntimeError('Không đủ bằng chứng OCR để xác định phụ đề gốc hoặc vùng chữ an toàn')
         with path.open(encoding='utf-8') as source:
+            previous_time = -1
             for line in source:
-                frames.append(json.loads(line))
+                frame = json.loads(line)
+                if sampled:
+                    timestamp = frame.get('time')
+                    if (type(timestamp) not in (int, float) or not math.isfinite(timestamp)
+                            or not previous_time < timestamp <= duration or len(frames) >= count):
+                        raise RuntimeError('Ngân sách/kết quả OCR lấy mẫu không hợp lệ')
+                    previous_time = timestamp
+                frames.append(frame)
         if len(frames) != count:
             raise RuntimeError('Số frame OCR không khớp kết quả')
         path.unlink()
@@ -523,6 +580,12 @@ def process(video, output, model, temp):
     fragments = remove_silent_asr_fragments(fragments, source)
     if not fragments:
         raise RuntimeError('Không nhận dạng được lời thoại tiếng Trung')
+    for index, fragment in enumerate(fragments):
+        start, end = fragment['offsets']['from'], fragment['offsets']['to']
+        if (not all(isinstance(t, (int, float)) and math.isfinite(t) for t in (start, end))
+                or start < 0 or end <= start or end > (duration + .1) * 1000
+                or (index and start < fragments[index - 1]['offsets']['from'])):
+            raise RuntimeError('Timestamp lời thoại không hợp lệ')
     subtitle_regions, ocr_frames = locate_subtitles(video, fragments, duration, visual, temp)
     reconcile_unclear_speech(fragments, ocr_frames, int(visual['height']), subtitle_regions)
     segments = []

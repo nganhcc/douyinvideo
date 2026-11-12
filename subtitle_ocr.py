@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract OCR and detector regions on every decoded video frame."""
+"""Extract OCR only on a finite manifest of selected video frames."""
 from collections import OrderedDict
 import json
 import hashlib
@@ -135,7 +135,29 @@ class TimedPredictor:
 def main():
     started = clock.monotonic()
     print('OCR initializing local detector/recognizer', file=sys.stderr, flush=True)
-    video, duration, directory = sys.argv[1:]
+    video, duration, directory, manifest_path = sys.argv[1:]
+    duration = float(duration)
+    manifest = json.loads(Path(manifest_path).read_text(encoding='utf-8'))
+    samples = manifest.get('samples')
+    position_limit = 2 + max(0, math.ceil(duration / 30) - 1) if math.isfinite(duration) else 0
+    if (manifest.get('version') != 1 or manifest.get('scope') != 'sampled'
+            or manifest.get('duration') != duration or not math.isfinite(duration) or duration <= 0
+            or manifest.get('extra_budget') != 3 or type(manifest.get('extra_samples')) is not int
+            or not 0 <= manifest['extra_samples'] <= 3 or not isinstance(samples, list)
+            or not 1 <= len(samples) <= position_limit + 3):
+        raise RuntimeError('Manifest OCR lấy mẫu không hợp lệ')
+    previous_request = -1
+    for sample in samples:
+        timestamp, purposes = sample.get('time'), sample.get('purposes')
+        if (type(timestamp) not in (int, float) or not math.isfinite(timestamp)
+                or not previous_request < timestamp <= duration or not isinstance(purposes, list)
+                or not purposes or len(set(purposes)) != len(purposes)
+                or any(p not in ('position', 'content') for p in purposes)):
+            raise RuntimeError('Timestamp/mục đích mẫu OCR không hợp lệ')
+        previous_request = timestamp
+    if (sum('position' in sample['purposes'] for sample in samples) > position_limit
+            or sum('position' not in sample['purposes'] for sample in samples) != manifest['extra_samples']):
+        raise RuntimeError('Ngân sách mẫu OCR không hợp lệ')
     root = Path(__file__).resolve().parent
     model_root = Path(os.environ.get('TTVIDEO_OCR_MODELS', str(root / '.models/paddleocr')))
     detector = model_root / 'PP-OCRv5_server_det'
@@ -149,10 +171,12 @@ def main():
     os.environ['HF_XET_CACHE'] = str(root / '.models/ocr-hf-cache/xet')
     os.environ['XDG_CACHE_HOME'] = str(root / '.models/ocr-xdg-cache')
     os.environ['HF_HUB_OFFLINE'] = '1'
+    model_started = clock.monotonic()
     import numpy as np
     from paddleocr import PaddleOCR
     ocr = PaddleOCR(text_detection_model_dir=str(detector), text_recognition_model_dir=str(recognizer),
                     use_doc_orientation_classify=False, use_doc_unwarping=False, use_textline_orientation=False)
+    model_load_seconds = clock.monotonic() - model_started
     # PaddleX groups recognition crops in fixed, ratio-sorted batches. Cache
     # only an entire byte-identical batch so inference padding and order match.
     pipeline = ocr.paddlex_pipeline._pipeline
@@ -189,76 +213,72 @@ def main():
         subprocess.run(['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
             'frame=best_effort_timestamp_time', '-of', 'compact=p=1:nk=0', video],
             check=True, stdout=timestamps, stderr=subprocess.PIPE)
+    frame_times = []
     with timestamp_path.open(encoding='utf-8') as timestamps:
-        total = sum(line.startswith('frame|') for line in timestamps)
+        for line in timestamps:
+            if not line.strip():
+                continue
+            fields = dict(field.split('=', 1) for field in line.rstrip().split('|')[1:] if '=' in field)
+            try:
+                timestamp = float(fields['best_effort_timestamp_time'])
+            except (KeyError, ValueError):
+                raise RuntimeError('Timestamp frame không hợp lệ')
+            if not math.isfinite(timestamp) or (frame_times and timestamp <= frame_times[-1]):
+                raise RuntimeError('Timestamp frame không hợp lệ')
+            frame_times.append(timestamp)
+    if not frame_times:
+        raise RuntimeError('Video không có timestamp frame')
+    first = frame_times[0]
+    relative_times = [timestamp - first for timestamp in frame_times]
+    from bisect import bisect_left
+    selected = {}
+    for sample in samples:
+        index = min(bisect_left(relative_times, sample['time']), len(frame_times) - 1)
+        purposes = selected.setdefault(index, [])
+        for purpose in sample['purposes']:
+            if purpose not in purposes:
+                purposes.append(purpose)
+    total = len(selected)
     setup_seconds = clock.monotonic() - started
     decode_seconds = write_seconds = pipeline_seconds = 0.0
     frame_cache_hits = 0
-    last_progress = clock.monotonic()
-    print(f'OCR scanning frame 0/{total}', file=sys.stderr, flush=True)
-    first = previous = None
-    previous_pixels = previous_record = None
+    print(f'OCR samples 0/{total} requested={len(samples)} extra={manifest["extra_samples"]}/3', file=sys.stderr, flush=True)
     output_path = Path(directory) / 'ocr-frames.jsonl'
     count = 0
     command = ['ffmpeg', '-v', 'error', '-i', video, '-map', '0:v:0', '-fps_mode', 'passthrough', '-f', 'rawvideo', '-pix_fmt', 'bgr24', 'pipe:1']
     error_path = Path(directory) / 'ocr-ffmpeg-error.txt'
-    with timestamp_path.open(encoding='utf-8') as timestamps, output_path.open('w', encoding='utf-8') as output, error_path.open('w+b') as errors, subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors) as proc:
+    with output_path.open('w', encoding='utf-8') as output, error_path.open('w+b') as errors, subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors) as proc:
         try:
-            for line in timestamps:
-                if not line.startswith('frame|'):
-                    if not line.strip():
-                        continue
-                    raise RuntimeError('Timestamp frame không hợp lệ cho kiểm tra phụ đề gốc')
-                fields = dict(field.split('=', 1) for field in line.rstrip().split('|')[1:] if '=' in field)
-                try:
-                    time = float(fields['best_effort_timestamp_time'])
-                except (ValueError, KeyError):
-                    raise RuntimeError('Timestamp frame không hợp lệ cho kiểm tra phụ đề gốc')
-                if not math.isfinite(time) or (previous is not None and time <= previous):
-                    raise RuntimeError('Timestamp frame không hợp lệ cho kiểm tra phụ đề gốc')
-                if first is None:
-                    first = time
-                previous = time
+            for index, time in enumerate(relative_times):
                 phase_started = clock.monotonic()
                 data = proc.stdout.read(width * height * 3)
                 decode_seconds += clock.monotonic() - phase_started
                 if len(data) != width * height * 3:
                     raise RuntimeError('Không giải mã đủ frame để kiểm tra phụ đề gốc')
-                # Only reuse OCR when every decoded byte is identical to the prior
-                # frame. Every timestamp still gets its own complete record.
-                if data != previous_pixels:
-                    phase_started = clock.monotonic()
-                    result = ocr.predict(np.frombuffer(data, dtype=np.uint8).reshape(height, width, 3))[0]
-                    pipeline_seconds += clock.monotonic() - phase_started
-                    recognized = [{'text': text, 'box': [int(n) for n in box], 'confidence': float(score)}
-                                  for text, box, score in zip(result['rec_texts'], result['rec_boxes'], result['rec_scores'])]
-                    detected = []
-                    for poly in result['dt_polys']:
-                        coords = np.asarray(poly)
-                        detected.append([int(coords[:, 0].min()), int(coords[:, 1].min()),
-                                         int(coords[:, 0].max()), int(coords[:, 1].max())])
-                    unrecognized = any(not any(intersects(box, item['box']) for item in recognized) for box in detected)
-                    previous_record = {'detector_checked': True, 'unrecognized': unrecognized,
-                                       'boxes': recognized + [{'text': '', 'box': box} for box in detected]}
-                    previous_pixels = data
-                else:
-                    frame_cache_hits += 1
+                if index not in selected:
+                    continue
+                # Only selected frames constitute observations; identical pixels
+                # at other timestamps are never expanded into evidence.
                 phase_started = clock.monotonic()
-                record = {'time': time - first, **previous_record}
+                result = ocr.predict(np.frombuffer(data, dtype=np.uint8).reshape(height, width, 3))[0]
+                pipeline_seconds += clock.monotonic() - phase_started
+                recognized = [{'text': text, 'box': [int(n) for n in box], 'confidence': float(score)}
+                              for text, box, score in zip(result['rec_texts'], result['rec_boxes'], result['rec_scores'])]
+                detected = []
+                for poly in result['dt_polys']:
+                    coords = np.asarray(poly)
+                    detected.append([int(coords[:, 0].min()), int(coords[:, 1].min()),
+                                     int(coords[:, 0].max()), int(coords[:, 1].max())])
+                unrecognized = any(not any(intersects(box, item['box']) for item in recognized) for box in detected)
+                record_data = {'detector_checked': True, 'unrecognized': unrecognized,
+                                   'boxes': recognized + [{'text': '', 'box': box} for box in detected]}
+                phase_started = clock.monotonic()
+                record = {'time': time, 'purposes': selected[index], **record_data}
                 output.write(json.dumps(record, ensure_ascii=False) + '\n')
                 count += 1
                 write_seconds += clock.monotonic() - phase_started
-                now = clock.monotonic()
-                if now - last_progress >= 5 or count == total:
-                    elapsed = now - started
-                    eta = (now - started - setup_seconds) / count * (total - count) if count >= 3 else None
-                    print(f'OCR scanning frame {count}/{total} ({count/total*100:.1f}%) video={time-first:.3f}/{float(duration):.3f}s '
-                          f'elapsed={elapsed:.1f}s ETA={eta:.1f}s' if eta is not None else
-                          f'OCR scanning frame {count}/{total} ({count/total*100:.1f}%) video={time-first:.3f}/{float(duration):.3f}s elapsed={elapsed:.1f}s ETA=collecting',
-                          file=sys.stderr, flush=True)
-                    last_progress = now
-            if first is None:
-                raise RuntimeError('Timestamp frame không hợp lệ cho kiểm tra phụ đề gốc')
+                print(f'OCR samples {count}/{total} video={time:.3f}/{duration:.3f}s '
+                      f'OCR={pipeline_seconds:.3f}s', file=sys.stderr, flush=True)
             if proc.stdout.read(1):
                 raise RuntimeError('Số frame video không khớp timestamp khi kiểm tra phụ đề gốc')
             if proc.wait() != 0:
@@ -268,16 +288,18 @@ def main():
             proc.kill()
             raise
     profile = {'elapsed_seconds': clock.monotonic() - started, 'setup_seconds': setup_seconds,
-               'decode_seconds': decode_seconds, 'detection_seconds': detection.seconds,
+               'model_load_seconds': model_load_seconds, 'decode_seconds': decode_seconds, 'detection_seconds': detection.seconds,
                'recognition_seconds': recognition.seconds, 'pipeline_seconds': pipeline_seconds,
-               'write_seconds': write_seconds, 'detector_calls': detection.calls,
+               'write_seconds': write_seconds, 'requested_samples': len(samples), 'selected_samples': total, 'completed_samples': count,
+               'extra_samples': manifest['extra_samples'], 'decoded_frames': len(frame_times),
+               'detector_calls': detection.calls,
                'recognizer_calls': recognition.calls, 'frame_cache_hits': frame_cache_hits,
                'tensor_cache_bytes': tensor_cache.size if tensor_cache else 0,
                'tensor_cache_hits': tensor_cache.hits if tensor_cache else 0,
                'tensor_cache_misses': tensor_cache.misses if tensor_cache else 0,
                'recognizer_inference_calls': tensor_cache.calls if tensor_cache else recognition.calls}
     print('OCR profile ' + json.dumps(profile), file=sys.stderr, flush=True)
-    print(json.dumps({'profile': profile, 'jsonl': str(output_path), 'count': count, 'recognition_cache_hits': cache.hits, 'recognition_cache_misses': cache.misses}))
+    print(json.dumps({'version': 1, 'scope': 'sampled', 'requested_count': len(samples), 'profile': profile, 'jsonl': str(output_path), 'count': count, 'recognition_cache_hits': cache.hits, 'recognition_cache_misses': cache.misses}))
 
 
 if __name__ == '__main__':

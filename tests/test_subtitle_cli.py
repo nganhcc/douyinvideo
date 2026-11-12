@@ -24,7 +24,7 @@ class FakeOllamaHandler(BaseHTTPRequestHandler):
 
 
 class SubtitleCommandTests(unittest.TestCase):
-    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False, unclear=False, unresolved=False, clear_difference=False, disagreement=False, moving=False, size=None, changing_scene=False, strong_disagreement=False, low_multi=False, streamed=False, silent_hallucination=False, quiet_unclear=False, zero_hallucination=False, leading_silence=False, progress=False, cancel=False, ocr_timeout=False):
+    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False, unclear=False, unresolved=False, clear_difference=False, disagreement=False, moving=False, size=None, changing_scene=False, strong_disagreement=False, low_multi=False, streamed=False, silent_hallucination=False, quiet_unclear=False, zero_hallucination=False, leading_silence=False, progress=False, cancel=False, ocr_timeout=False, sampled=False, excessive_samples=False, schedule=None, sampled_worker=False):
         try:
             import PIL  # noqa
             import numpy  # noqa
@@ -44,7 +44,11 @@ class SubtitleCommandTests(unittest.TestCase):
             filter_graph = 'null' if complex_clear or size else "drawbox=x=60:y=190:w=200:h=15:color=white:t=fill:enable='between(t,0.5,2.5)',drawbox=x=20:y=60:w=90:h=15:color=blue:t=fill"
             if moving:
                 filter_graph = "drawbox=x=60:y=190:w=200:h=12:color=white:t=fill:enable='between(t,0.5,2.5)',drawbox=x=60:y=205:w=200:h=12:color=white:t=fill:enable='between(t,0.5,2.5)',drawbox=x=60:y=150:w=200:h=12:color=white:t=fill:enable='between(t,3,4.5)',drawbox=x=60:y=165:w=200:h=12:color=white:t=fill:enable='between(t,3,4.5)'"
-            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', background, '-f', 'lavfi', '-i', ('sine=frequency=1000:sample_rate=22050,volume=0.01,volume=0:enable=\'gte(t,3)\'' if silent_hallucination or zero_hallucination else 'sine=frequency=1000:sample_rate=22050,volume=0.01,volume=0:enable=\'lt(t,2)\'' if leading_silence else 'sine=frequency=1000:sample_rate=22050,volume=0.01'), '-vf', filter_graph, '-t', '5', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            if sampled_worker == 'same-frame':
+                background = background.replace('rate=10', 'rate=1')
+            if sampled_worker == 'vfr':
+                filter_graph += ",select='not(eq(mod(n,3),1))'"
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', background, '-f', 'lavfi', '-i', ('sine=frequency=1000:sample_rate=22050,volume=0.01,volume=0:enable=\'gte(t,3)\'' if silent_hallucination or zero_hallucination else 'sine=frequency=1000:sample_rate=22050,volume=0.01,volume=0:enable=\'lt(t,2)\'' if leading_silence else 'sine=frequency=1000:sample_rate=22050,volume=0.01'), '-vf', filter_graph, '-t', str(schedule['duration']) if schedule else '0.2' if sampled_worker == 'short' else '0.8' if sampled_worker == 'same-frame' else '5', '-c:v', 'mpeg4', '-fps_mode', 'vfr', '-c:a', 'aac', str(video)], check=True)
             fake_bin = root / 'bin'
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
@@ -65,6 +69,10 @@ class SubtitleCommandTests(unittest.TestCase):
                 whisper.write_text(whisper.read_text().replace("'p':0.1", "'p':0.57"))
             if clear_difference:
                 whisper.write_text(whisper.read_text().replace("'p':0.1", "'p':0.99"))
+            if sampled_worker:
+                whisper.write_text(whisper.read_text().replace("'from':500", "'from':0" if sampled_worker in ('short', 'same-frame') else "'from':550").replace("'to':2500", "'to':100" if sampled_worker in ('short', 'same-frame') else "'to':2500"))
+            if schedule:
+                whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(" + repr(json.dumps({'transcription': schedule['fragments']})) + ")\n")
             whisper.chmod(0o755)
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
             # OCR adapter is a substitute for the local model, and reports the two marked regions.
@@ -104,6 +112,12 @@ class SubtitleCommandTests(unittest.TestCase):
             if streamed:
                 original = ocr.read_text()
                 ocr.write_text("import contextlib,io,json,sys,pathlib\nout=io.StringIO()\nwith contextlib.redirect_stdout(out):\n" + ''.join(' ' + line + '\n' for line in original.splitlines()) + "frames=json.loads(out.getvalue())\np=pathlib.Path(sys.argv[3])/'ocr-frames.jsonl'\np.write_text(''.join(json.dumps(frame,ensure_ascii=False)+'\\n' for frame in frames))\nprint(json.dumps({'jsonl':str(p),'count':len(frames)}))\n")
+            if schedule:
+                ocr.write_text("import json,sys\nm=json.load(open(sys.argv[4]))\nassert m['samples']==" + repr(schedule['samples']) + "\nassert m['extra_samples']==" + repr(schedule['extra']) + "\nprint('OCR schedule accepted',file=sys.stderr,flush=True)\nsys.exit(23)\n")
+            if excessive_samples:
+                ocr.write_text("import json,sys,pathlib\np=pathlib.Path(sys.argv[3])/'ocr-frames.jsonl'\nframes=[{'time':t/10,'detector_checked':True,'boxes':[]} for t in range(50)]\np.write_text(''.join(json.dumps(f)+'\\n' for f in frames))\nprint(json.dumps({'version':1,'scope':'sampled','requested_count':2,'jsonl':str(p),'count':50}))\n")
+            if sampled:
+                ocr.write_text("import json,sys\nmanifest=json.load(open(sys.argv[4]))\nassert manifest['version']==1 and manifest['scope']=='sampled'\nassert manifest['extra_budget']==3\nassert manifest['samples']==[{'time':1.0,'purposes':['position']},{'time':2.5,'purposes':['position']}]\nprint('OCR manifest accepted: 2 samples',file=sys.stderr)\n" + ocr.read_text())
             if cancel or ocr_timeout:
                 marker = root / 'orphan'
                 ocr.write_text("import subprocess,sys,time\nsubprocess.Popen([sys.executable,'-c'," + repr("import time; time.sleep(2); open(" + repr(str(marker)) + ",'w').write('leaked')") + "])\nprint('OCR LIVE 中文', file=sys.stderr, flush=True)\ntime.sleep(30)\n")
@@ -119,6 +133,28 @@ class SubtitleCommandTests(unittest.TestCase):
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
             env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], TTVIDEO_OCR_COMMAND=str(ocr))
+            if sampled_worker:
+                # Substitute the external OCR runtime, exercising the real worker
+                # through the public translation command with real FFmpeg pixels.
+                (root / 'paddleocr.py').write_text("""from types import SimpleNamespace
+class Predictor:
+ def __init__(self): self.batch_sampler=SimpleNamespace(batch_size=1)
+ def __call__(self, images, **kwargs): yield from ()
+class PaddleOCR:
+ def __init__(self, **kwargs):
+  self.paddlex_pipeline=SimpleNamespace(_pipeline=SimpleNamespace(text_det_model=Predictor(),text_rec_model=Predictor()))
+ def predict(self, pixels):
+  p=self.paddlex_pipeline._pipeline
+  list(p.text_det_model(pixels)); list(p.text_rec_model([],return_word_box=False))
+  return [{'rec_texts':[],'rec_boxes':[],'rec_scores':[],'dt_polys':[]}]
+""")
+                for name in ('PP-OCRv5_server_det', 'PP-OCRv5_server_rec'):
+                    directory = root / 'models' / name
+                    directory.mkdir(parents=True)
+                    for filename in ('inference.json', 'inference.pdiparams'):
+                        (directory / filename).touch()
+                env.update(TTVIDEO_OCR_COMMAND=str(ROOT / 'subtitle_ocr.py'),
+                           TTVIDEO_OCR_MODELS=str(root / 'models'), TTVIDEO_OCR_TENSOR_CACHE='0')
             if ocr_timeout:
                 env['TTVIDEO_OCR_TIMEOUT'] = '.2'
             try:
@@ -146,6 +182,28 @@ class SubtitleCommandTests(unittest.TestCase):
                     result = subprocess.run(command, env=env, capture_output=True, text=True)
             finally:
                 server.shutdown(); server.server_close()
+            if sampled_worker == 'same-frame':
+                self.assertIn('OCR samples 1/1 video=0.000/', result.stderr)
+                self.assertIn('"requested_samples": 2', result.stderr)
+                self.assertIn('"completed_samples": 1', result.stderr)
+                self.assertIn('"detector_calls": 1', result.stderr)
+                return
+            if sampled_worker == 'short':
+                self.assertIn('OCR samples 1/1 video=0.100/', result.stderr)
+                self.assertIn('"requested_samples": 1', result.stderr)
+                self.assertIn('"completed_samples": 1', result.stderr)
+                self.assertIn('"detector_calls": 1', result.stderr)
+                return
+            if schedule:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('OCR schedule accepted', result.stderr)
+                self.assertFalse(output.exists())
+                return
+            if excessive_samples:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Ngân sách/kết quả OCR lấy mẫu không hợp lệ', result.stderr)
+                self.assertFalse(output.exists())
+                return
             if cancel or ocr_timeout:
                 self.assertNotEqual(result.returncode, 0)
                 time.sleep(2.1)
@@ -160,6 +218,14 @@ class SubtitleCommandTests(unittest.TestCase):
                 self.assertIn('lời thoại' if unresolved or disagreement or strong_disagreement or quiet_unclear else 'bản dịch' if han_translation else 'phụ đề gốc', result.stderr.lower())
                 return
             self.assertEqual(result.returncode, 0, result.stderr)
+            if sampled_worker:
+                self.assertIn('OCR samples 2/2 video=2.600/', result.stderr)
+                self.assertIn('OCR samples 1/2 video=1.100/', result.stderr)
+                self.assertIn('"detector_calls": 2', result.stderr)
+                self.assertIn('"completed_samples": 2', result.stderr)
+                return
+            if sampled:
+                self.assertIn("OCR manifest accepted: 2 samples", result.stderr)
             if leading_silence:
                 import re
                 match = re.search(r'Việt ([0-9.]+)–', result.stdout)
@@ -230,6 +296,47 @@ class SubtitleCommandTests(unittest.TestCase):
 
     def test_asr_text_in_exact_digital_silence_is_not_narrated(self):
         self.run_clip(silent_hallucination=True)
+
+    def test_cli_worker_deduplicates_distinct_requests_for_the_same_frame(self):
+        self.run_clip(sampled_worker='same-frame')
+
+    def test_cli_worker_preserves_actual_variable_frame_timestamps(self):
+        self.run_clip(sampled_worker='vfr')
+
+    def test_cli_worker_clamps_end_request_to_one_last_short_clip_frame(self):
+        self.run_clip(sampled_worker='short')
+
+    def test_cli_worker_observes_only_selected_actual_frame_timestamps(self):
+        self.run_clip(sampled_worker=True)
+
+    def test_cli_prioritizes_uncertain_speech_reuses_positions_and_caps_extra_samples(self):
+        self.run_clip(schedule={
+            'duration': 61, 'extra': 3,
+            'fragments': [
+                {'text': '你好世界', 'offsets': {'from': start, 'to': end},
+                 'tokens': [{'text': '你好世界', 'p': probability}]}
+                for start, end, probability in [(500, 2500, .1), (4000, 5000, .3),
+                                               (6000, 7000, .1), (8000, 9000, .2),
+                                               (10000, 11000, .05)]],
+            'samples': [{'time': 1.0, 'purposes': ['position', 'content']},
+                        {'time': 2.5, 'purposes': ['position']},
+                        {'time': 6.5, 'purposes': ['content']},
+                        {'time': 8.5, 'purposes': ['content']},
+                        {'time': 10.5, 'purposes': ['content']},
+                        {'time': 30.0, 'purposes': ['position']},
+                        {'time': 60.0, 'purposes': ['position']}]})
+
+    def test_cli_deduplicates_initial_requests_in_short_clip(self):
+        self.run_clip(schedule={
+            'duration': .2, 'extra': 0,
+            'fragments': [{'text': '你好世界', 'offsets': {'from': 0, 'to': 100}}],
+            'samples': [{'time': .2, 'purposes': ['position']}]})
+
+    def test_cli_rejects_sampled_results_exceeding_requested_budget(self):
+        self.run_clip(excessive_samples=True)
+
+    def test_cli_requests_two_initial_samples_after_speech(self):
+        self.run_clip(sampled=True)
 
     def test_ocr_timeout_kills_worker_and_children_after_live_progress(self):
         self.run_clip(ocr_timeout=True)
