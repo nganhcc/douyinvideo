@@ -26,3 +26,9 @@
 - Tăng tốc âm thanh nguồn mẫu liên tiếp 1,8× rồi đệm thành 10 giây (`/tmp/ttvideo-fast.mp4`): nguồn 0,00–2,18 và 2,18–3,86; Việt 0,20–2,56 và 2,56–4,26. Đầu ra `/tmp/ttvideo-fast-vi.mp4` giải mã được và giữ 10,000 giây. Hai frame tại 2,52 và 2,60 giây lần lượt chỉ hiện câu đầu và câu sau. Đây là tình huống lời Việt dài hơn thời gian câu Trung và các đoạn Việt nối nhau theo log; chưa chứng minh mọi tình huống không chồng hoặc không lệch tích lũy.
 - Cắt mẫu nhanh còn 4,2 giây (`/tmp/ttvideo-tight.mp4`): CLI trả mã 1, báo nguồn 2,18–3,86 giây và giọng Việt 2,75–4,41 giây không vừa; không tạo MP4 đích. TTS có tính ngẫu nhiên nên thời lượng khác lần chạy trên.
 - Các đường dẫn `/tmp` là hiện vật tạm trên máy kiểm chứng, không phải fixture lưu trong repo. Chưa nghe trực tiếp để xác nhận rõ lời, chất lượng nhịp và không cắt âm cuối; chưa đối chiếu đầu/giữa/cuối của video nhiều câu tự nhiên gần 60 giây, hoặc kiểm chứng offline bằng chặn mạng. Chưa có bằng chứng cho mọi tiêu chí; giữ trạng thái và checklist hiện tại.
+
+### 2026-11-12 — điều chỉnh độ trễ cuối video
+
+- CLI ưu tiên trễ 0,2 giây, nhưng giảm độ trễ khi câu cuối vẫn vừa ở nhịp 1,6×; giữ thứ tự, đo thời lượng từ audio đã tạo và không cắt lời. Thời điểm phát được làm tròn lên mili giây để khớp `adelay` và không chồng đoạn trước. Giới hạn trễ 1,5 giây vẫn là heuristic hiện tại, chưa được chứng minh là phù hợp mọi trường hợp.
+- Test qua CLI dùng model thay thế, ba đoạn và video 6,3 giây: đoạn cuối dài khoảng 1,25 giây bắt đầu ở 5 giây thay vì trễ tới 5,2 giây; kiểm tra âm thanh gần cuối và thời lượng đầu ra. Trước sửa lệnh báo không vừa; sau sửa test thành công. Bộ kiểm thử: 20 test, 4 test model thật bỏ qua vì chưa bật fixture.
+- Bằng chứng này không thay thế việc nghe và đối chiếu clip nhiều câu tự nhiên, không chứng minh chất lượng model hay nghiệm thu đầy đủ ticket. Giữ checklist chưa hoàn thành.
