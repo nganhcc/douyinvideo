@@ -6,13 +6,22 @@
 
 **Status:** ready-for-agent
 
-- [ ] Một lệnh nhận đường dẫn video local và thông báo đường dẫn MP4 khi xử lý thành công, không yêu cầu giao diện hoặc bước sửa thủ công.
-- [ ] Demo bằng clip tiếng Trung rõ lời có một câu và khoảng nghỉ đủ để chứa bản dịch; dùng lời thoại gốc làm nguồn. Không dùng transcript hoặc bản dịch viết sẵn thay cho suy luận trong demo.
-- [ ] Nhận dạng tiếng Trung và dịch Trung–Việt là hai bước riêng. Cấu hình thử đầu tiên dùng Whisper large-v3-turbo qua whisper.cpp và Qwen3-8B qua Ollama; ghi rõ phiên bản/model thực tế dùng và các giới hạn quan sát được.
-- [ ] Tái dùng cấu hình VieNeu-TTS v3 Turbo đã thử thành công: SDK 3.7.1, ONNX CPU FP32, preset Mai Anh. Tốc độ mặc định 1,6× tính từ âm thanh TTS gốc, không tính từ giọng Trung. Không âm thầm thay giọng khi preset không có.
+- [x] Một lệnh nhận đường dẫn video local và thông báo đường dẫn MP4 khi xử lý thành công, không yêu cầu giao diện hoặc bước sửa thủ công.
+- [x] Demo bằng clip tiếng Trung rõ lời có một câu và khoảng nghỉ đủ để chứa bản dịch; dùng lời thoại gốc làm nguồn. Không dùng transcript hoặc bản dịch viết sẵn thay cho suy luận trong demo.
+- [x] Nhận dạng tiếng Trung và dịch Trung–Việt là hai bước riêng. Cấu hình thử đầu tiên dùng Whisper large-v3-turbo qua whisper.cpp và Qwen3-8B qua Ollama; ghi rõ phiên bản/model thực tế dùng và các giới hạn quan sát được.
+- [x] Tái dùng cấu hình VieNeu-TTS v3 Turbo đã thử thành công: SDK 3.7.1, ONNX CPU FP32, preset Mai Anh. Tốc độ mặc định 1,6× tính từ âm thanh TTS gốc, không tính từ giọng Trung. Không âm thầm thay giọng khi preset không có.
 - [ ] Giọng đọc Việt trễ nhẹ khi phù hợp, nổi rõ trên lời thoại gốc được hạ nhỏ; giữ bản âm thanh gốc bên dưới khi chưa tách riêng nhạc và lời. Không clipping hoặc cắt cụt lời Việt.
 - [ ] Phụ đề Việt vàng, đậm, viết hoa, có đầy đủ dấu, gần đáy trong lề an toàn, tối đa hai dòng; xuất hiện theo giọng đọc Việt. Bản đầu của ticket này chỉ cần trường hợp một câu không có phụ đề gốc.
-- [ ] MP4 giải mã và phát được, giữ framing, nhịp hình và thời lượng gốc trong sai số mã hóa; không tăng tốc hoặc kéo dài hình để ép lời vừa thời gian.
+- [x] MP4 giải mã và phát được, giữ framing, nhịp hình và thời lượng gốc trong sai số mã hóa; không tăng tốc hoặc kéo dài hình để ép lời vừa thời gian.
 - [ ] Các bước inference dùng tài nguyên trên máy, không gọi dịch vụ ngoài; model có thể được chuẩn bị trước. Dùng file model đã materialize nếu cần tránh lỗi ONNX external-data qua symlink; không sửa cache dùng chung.
 - [ ] Kiểm chứng qua đầu vào/đầu ra của chính lệnh: đối chiếu nghĩa với bản chuẩn, nghe giọng so với mẫu Mai Anh 1,6×, xem phụ đề và giải mã MP4. Không coi chỉ việc tạo được file là bằng chứng dịch đúng.
 
+## Comments
+
+### 2026-11-12 — Kiểm chứng luồng một câu trên integration `d388301`
+
+- Đầu vào `/tmp/ttvideo-reference.mp4`: 15 giây, không có phụ đề gốc; lời Trung được tổng hợp bằng giọng macOS: “今天天气很好，我们一起去公园散步吧。” Đây là mẫu giọng tổng hợp, không đại diện cho lời nói tự nhiên hoặc điều kiện âm thanh khó.
+- Chạy CLI với model thật, không cấp transcript hay bản dịch viết sẵn cho pipeline. Transcript thu được đúng câu trên; bản dịch là “Hôm nay thời tiết đẹp, chúng ta cùng đi dạo ở công viên đi nào!”, giữ đúng nghĩa câu nguồn. Đầu ra được báo là `/tmp/ttvideo-reference-vi-16.mp4`.
+- Nhận dạng và dịch là hai bước riêng: Whisper large-v3-turbo qua whisper.cpp, file model SHA-256 `1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69`; Ollama `qwen3:8b`, model ID `500a1f067a9f`. Giọng dùng VieNeu-TTS v3 Turbo, SDK 3.7.1, ONNX CPU FP32, preset Mai Anh; CLI áp dụng `atempo=1.6` lên waveform gốc. Hồ sơ mẫu giọng ghi backbone revision `61b85e3d937fbbacb387714180e8182823512523` và codec revision `ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae`; chưa xác nhận độc lập revision cache thực dùng trong lần chạy video này. Chưa ghi được phiên bản whisper.cpp tại thời điểm chạy.
+- `ffprobe` cho cả đầu vào và đầu ra: H.264/AAC, 640×360, 25 fps, 15,000 giây; FFmpeg giải mã đầu ra thành công. Đã xem phụ đề hai dòng; người dùng đã nghe đầu ra và xác nhận giọng phù hợp nhịp 1,6×. Đây là kết quả của một mẫu duy nhất, không phải benchmark chất lượng hoặc hiệu năng.
+- Còn thiếu bằng chứng để đánh dấu các tiêu chí còn lại: kiểm tra nghe mức nền, độ trễ, không cắt cụt và đo clipping của đầu ra; kiểm tra đầy đủ màu, độ đậm, chữ hoa, dấu, lề và đồng bộ phụ đề; đối chiếu trực tiếp giọng với mẫu Mai Anh 1,6× và chạy lại toàn luồng khi chặn mạng. Không suy ra việc chạy offline từ cấu hình SDK. Các file `/tmp` là hiện vật cục bộ tạm thời, không nằm trong Git.
