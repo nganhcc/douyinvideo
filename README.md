@@ -50,3 +50,5 @@ Tạo bộ clip tổng hợp có nhãn (cần Pillow, font STHeiti macOS và `in
 ```
 
 Thư mục đầu ra có clip không phụ đề, clip có cue một frame, clip có cue dài và `ground-truth.json`. Dùng thêm `TTVIDEO_REAL_FIXTURES_DIR=.models/ocr-fixtures` cùng các biến model như trên để chạy các test model thật trong `tests/test_real_translation.py`; các test đó tốn nhiều thời gian và mặc định được bỏ qua.
+
+Đối chiếu lời khó nghe hiện chỉ sửa ký tự tiếng Trung thuộc token Whisper có xác suất dưới 0,3 khi phụ đề đã được xác định xuất hiện ít nhất hai thời điểm, OCR đạt từ 0,9 và phần còn lại của câu khớp; các ngưỡng này là lựa chọn bảo thủ, chưa được hiệu chuẩn trên bộ mẫu chuẩn. Nếu token thấp không có phụ đề phù hợp để xác nhận hoặc sửa, lệnh dừng và báo khoảng thời gian thay vì đoán. Điểm model không bảo đảm nội dung đúng; cơ chế hiện chưa xử lý mọi trường hợp nghe khó, khác độ dài hoặc phụ đề diễn đạt lại.

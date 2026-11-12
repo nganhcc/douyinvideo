@@ -49,8 +49,8 @@ def main():
                 if len(data) != width * height * 3:
                     raise RuntimeError('Không giải mã đủ frame để kiểm tra phụ đề gốc')
                 result = ocr.predict(np.frombuffer(data, dtype=np.uint8).reshape(height, width, 3))[0]
-                recognized = [{'text': text, 'box': [int(n) for n in box]}
-                              for text, box in zip(result['rec_texts'], result['rec_boxes'])]
+                recognized = [{'text': text, 'box': [int(n) for n in box], 'confidence': float(score)}
+                              for text, box, score in zip(result['rec_texts'], result['rec_boxes'], result['rec_scores'])]
                 detected = []
                 for poly in result['dt_polys']:
                     coords = np.asarray(poly)

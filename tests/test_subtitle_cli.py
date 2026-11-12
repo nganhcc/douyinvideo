@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SubtitleCommandTests(unittest.TestCase):
-    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False):
+    def run_clip(self, unmatched=False, overlap=False, static=False, han_translation=False, empty=False, no_boxes=False, near=False, high=False, complex_clear=False, unknown=False, unclear=False, unresolved=False, clear_difference=False):
         try:
             import PIL  # noqa
             import numpy  # noqa
@@ -33,11 +33,17 @@ class SubtitleCommandTests(unittest.TestCase):
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
             whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'你好世界','offsets':{'from':500,'to':2500}}]}))\n")
+            if unclear or unresolved or clear_difference:
+                whisper.write_text(whisper.read_text().replace("'text':'你好世界'", "'text':'你好世畀','tokens':[{'text':'[_BEG_]','p':0.5},{'text':'你好世','p':0.99},{'text':'畀','p':0.1},{'text':'[_TT_50]','p':0.1}]"))
+            if clear_difference:
+                whisper.write_text(whisper.read_text().replace("'p':0.1", "'p':0.99"))
             whisper.chmod(0o755)
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
             # OCR adapter is a substitute for the local model, and reports the two marked regions.
             ocr = root / 'ocr.py'
-            ocr.write_text("import json,sys\njson.dump([{'time':0.0,'boxes':[{'text':'广告','box':[20,60,110,75]}]},{'time':1.0,'boxes':[{'text':'广告','box':[20,60,110,75]},{'text':'你好世界','box':[60,190,260,205]}]},{'time':2.0,'boxes':[{'text':'广告','box':[20,60,110,75]},{'text':'你好世界','box':[60,190,260,205]}]},{'time':3.0,'boxes':[{'text':'广告','box':[20,60,110,75]}]}],sys.stdout)\n")
+            ocr.write_text("import json,sys\njson.dump([{'time':0.0,'boxes':[{'text':'广告','box':[20,60,110,75]}]},{'time':1.0,'boxes':[{'text':'广告','box':[20,60,110,75]},{'text':'你好世界','box':[60,190,260,205],'confidence':0.99}]},{'time':2.0,'boxes':[{'text':'广告','box':[20,60,110,75]},{'text':'你好世界','box':[60,190,260,205],'confidence':0.99}]},{'time':3.0,'boxes':[{'text':'广告','box':[20,60,110,75]}]}],sys.stdout)\n")
+            if unresolved:
+                ocr.write_text("import json; print(json.dumps([{'time': t, 'detector_checked': True, 'boxes': []} for t in (0,1,2,3)]))")
             if unmatched:
                 ocr.write_text(ocr.read_text().replace('你好世界', '完全不同'))
             if overlap:
@@ -68,12 +74,17 @@ class SubtitleCommandTests(unittest.TestCase):
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
             finally:
                 server.shutdown(); server.server_close()
-            if unmatched or overlap or static or han_translation or empty or no_boxes or near or high or unknown:
+            if unmatched or overlap or static or han_translation or empty or no_boxes or near or high or unknown or unresolved:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(output.exists())
-                self.assertIn('bản dịch' if han_translation else 'phụ đề gốc', result.stderr.lower())
+                self.assertIn('lời thoại' if unresolved else 'bản dịch' if han_translation else 'phụ đề gốc', result.stderr.lower())
                 return
             self.assertEqual(result.returncode, 0, result.stderr)
+            if clear_difference:
+                self.assertIn('你好世畀 | Việt', result.stdout)
+            if unclear:
+                self.assertIn('你好世界 | Việt', result.stdout)
+                self.assertNotIn('你好世畀 | Việt', result.stdout)
             if complex_clear:
                 return
             frame = root / 'frame.png'
@@ -88,6 +99,15 @@ class SubtitleCommandTests(unittest.TestCase):
 
     def test_caption_appears_above_original_while_scene_text_is_preserved(self):
         self.run_clip()
+
+    def test_unclear_character_uses_repeated_matching_original_subtitle(self):
+        self.run_clip(unclear=True)
+
+    def test_clear_speech_is_not_replaced_by_different_subtitle(self):
+        self.run_clip(clear_difference=True)
+
+    def test_unclear_speech_without_independent_correction_fails(self):
+        self.run_clip(unresolved=True)
 
     def test_unmatched_changing_original_text_fails_without_publishing_video(self):
         self.run_clip(unmatched=True)
