@@ -1,6 +1,7 @@
 import subprocess
 import sys
 import os
+import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import tempfile
@@ -50,6 +51,49 @@ class CommandTests(unittest.TestCase):
             self.assertFalse(output.exists())
 
 class SuccessTests(unittest.TestCase):
+    def test_multiple_segments_play_in_order_without_overlap(self):
+        try:
+            import PIL, numpy, importlib.metadata
+            if importlib.metadata.version('vieneu') != '3.7.1':
+                self.skipTest('requires voice environment')
+        except (ImportError, importlib.metadata.PackageNotFoundError):
+            self.skipTest('requires voice environment')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
+            model.touch()
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'anullsrc=r=22050:cl=mono', '-t', '8', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            fake_bin = root / 'bin'
+            fake_bin.mkdir()
+            whisper = fake_bin / 'whisper-cli'
+            whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'第一句','offsets':{'from':0,'to':1000}},{'text':'第二句','offsets':{'from':1000,'to':2000}},{'text':'第三句','offsets':{'from':5000,'to':6000}}]}))\n")
+            whisper.chmod(0o755)
+            (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
+            class Handler(BaseHTTPRequestHandler):
+                def do_POST(self):
+                    self.rfile.read(int(self.headers['Content-Length']))
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(json.dumps({'message': {'content': json.dumps(['Mot', 'Hai', 'Ba'])}}).encode())
+                def log_message(self, *args): pass
+            server = HTTPServer(('127.0.0.1', 0), Handler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
+            try:
+                result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
+            finally:
+                server.shutdown(); server.server_close()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('Mot', result.stdout)
+            self.assertIn('Hai', result.stdout)
+            self.assertIn('Ba', result.stdout)
+            decoded = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(output), '-vn', '-ac', '1', '-ar', '22050', '-f', 'f32le', '-'], check=True, capture_output=True).stdout
+            samples = numpy.frombuffer(decoded, dtype='<f4')
+            for second in (0.5, 1.7, 5.5):
+                self.assertGreater(numpy.max(numpy.abs(samples[int(second*22050):int((second+.1)*22050)])), .01)
+            self.assertLess(numpy.max(numpy.abs(samples[int(3*22050):int(4*22050)])), .01)
+            self.assertAlmostEqual(float(__import__('json').loads(subprocess.check_output(['ffprobe', '-v', 'error', '-show_format', '-of', 'json', str(output)]))['format']['duration']), 8, delta=.1)
+
     def test_local_pipeline_produces_decodable_video(self):
         try:
             import PIL  # noqa: F401
