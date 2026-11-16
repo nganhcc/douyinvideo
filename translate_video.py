@@ -1,18 +1,14 @@
 #!/usr/bin/env python3
 """Dịch clip tiếng Trung rõ lời sang video tiếng Việt."""
 import argparse
-from difflib import SequenceMatcher
 import importlib.metadata
 import json
 import math
 import os
 import re
 import signal
-import selectors
 import time
-import codecs
 import shutil
-import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -49,51 +45,18 @@ class PipelineTiming:
         print('PIPELINE_TIMING ' + json.dumps(report), file=sys.stderr, flush=True)
 
 
-def communicate_progress(process, timeout):
-    """Drain both pipes concurrently; keep JSON stdout and a bounded stderr tail."""
-    stdout, stderr = bytearray(), bytearray()
-    decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
-    deadline = time.monotonic() + timeout
-    with selectors.DefaultSelector() as selector:
-        selector.register(process.stdout, selectors.EVENT_READ, 'stdout')
-        selector.register(process.stderr, selectors.EVENT_READ, 'stderr')
-        while selector.get_map():
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise subprocess.TimeoutExpired(process.args, timeout, stderr=bytes(stderr))
-            for key, _ in selector.select(remaining):
-                chunk = os.read(key.fileobj.fileno(), 8192)
-                if not chunk:
-                    selector.unregister(key.fileobj)
-                    continue
-                if key.data == 'stdout':
-                    stdout.extend(chunk)
-                else:
-                    stderr.extend(chunk)
-                    del stderr[:-65536]
-                    sys.stderr.write(decoder.decode(chunk))
-                    sys.stderr.flush()
-    sys.stderr.write(decoder.decode(b'', final=True))
-    sys.stderr.flush()
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise subprocess.TimeoutExpired(process.args, timeout, stderr=bytes(stderr))
-    process.wait(timeout=remaining)
-    return stdout.decode('utf-8', errors='replace'), stderr.decode('utf-8', errors='replace')
-
-
-def run(command, stage, *, timeout=None, attempts=3, progress=False):
-    # Kill the whole process group: OCR can spawn ffmpeg, which otherwise keeps
-    # the captured pipes open after its parent times out.
+def run(command, stage, *, timeout=None, attempts=3):
+    # Kill the whole process group: a child can spawn its own ffmpeg, which
+    # otherwise keeps the captured pipes open after its parent times out.
     if timeout is None:
         timeout = float(os.environ.get('TTVIDEO_STAGE_TIMEOUT', '600'))
         if not math.isfinite(timeout) or not 0 < timeout <= 600:
             raise RuntimeError('TTVIDEO_STAGE_TIMEOUT phải lớn hơn 0 và không quá 600 giây')
     for attempt in range(attempts):
         try:
-            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=not progress, start_new_session=True)
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
             try:
-                stdout, stderr = communicate_progress(process, timeout) if progress else process.communicate(timeout=timeout)
+                stdout, stderr = process.communicate(timeout=timeout)
             except BaseException:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
@@ -223,320 +186,104 @@ except OSError as exc:
     run([sys.executable, '-c', worker, text, str(path)], f'Giọng Mai Anh {start:.2f}–{end:.2f}s')
 
 
-def subtitle_image(text, width, height, output, above=None):
+def subtitle_font_size(height):
+    return max(1, round(max(16, round(height * .045)) / 2))
+
+
+class SubtitlePlacementError(RuntimeError):
+    """The complete outlined block cannot fit above the chosen position."""
+
+
+def subtitle_image(text, width, height, output, bottom):
+    """bottom: toa do pixel Y co dinh (tu config nguoi dung) cho mep duoi khoi
+    phu de Viet; khong con suy ra tu vi tri phu de Trung quan sat qua OCR."""
     from PIL import Image, ImageDraw, ImageFont
     font_path = os.environ.get('TTVIDEO_FONT', '/System/Library/Fonts/Supplemental/Arial Bold.ttf')
-    font = ImageFont.truetype(font_path, max(16, round(height * .045)))
+    font = ImageFont.truetype(font_path, subtitle_font_size(height))
     image = Image.new('RGBA', (width, height))
     draw = ImageDraw.Draw(image)
     max_width = width * .88
+    def line_box(line):
+        return draw.textbbox((0, 0), line, font=font, anchor='mt', stroke_width=2)
+
+    def line_width(line):
+        box = line_box(line)
+        return box[2] - box[0]
+
     lines = ['']
     for word in text.upper().split():
         candidate = (lines[-1] + ' ' + word).strip()
-        if draw.textbbox((0, 0), candidate, font=font, stroke_width=2)[2] > max_width:
+        if line_width(candidate) > max_width:
             if not lines[-1]:
                 raise RuntimeError('Phụ đề có từ quá dài để vừa khung')
             lines.append(word)
         else:
             lines[-1] = candidate
-    if len(lines) > 2 or any(draw.textbbox((0, 0), line, font=font, stroke_width=2)[2] > max_width for line in lines):
+    if len(lines) > 2 or any(line_width(line) > max_width for line in lines):
         raise RuntimeError('Phụ đề không vừa hai dòng')
-    line_height = round(font.size * 1.35)
-    bottom = height - round(height * .09) if above is None else above - max(4, round(height * .015))
-    y = bottom - line_height * len(lines)
-    if y < max(4, round(height * .02)):
-        raise RuntimeError('Không đủ vùng an toàn phía trên phụ đề gốc')
+    boxes = [line_box(line) for line in lines]
+    # Font metrics reserve room consistently across the whole utterance;
+    # actual glyph boxes include accents and the outline at this font size.
+    ascent, descent = font.getmetrics()
+    line_height = max(round(font.size * 1.35), ascent + descent + 4,
+                      max(box[3] for box in boxes) - min(box[1] for box in boxes) + 2)
+    block_top = min(box[1] + i * line_height for i, box in enumerate(boxes))
+    block_bottom = max(box[3] + i * line_height for i, box in enumerate(boxes))
+    y = bottom - block_bottom
+    horizontal_margin = math.ceil(width * .06)
+    vertical_margin = max(4, round(height * .02))
+    projected = (width / 2 + min(box[0] for box in boxes), y + block_top,
+                 width / 2 + max(box[2] for box in boxes), bottom)
+    safe = (horizontal_margin, vertical_margin, width - horizontal_margin, bottom)
+    if min(projected[1], bottom - 2 * line_height) < vertical_margin:
+        raise SubtitlePlacementError(f'Không đủ vùng an toàn phía trên vị trí phụ đề đã chọn: bbox={projected}, safe={safe}, font={font.size}')
     for line in lines:
         draw.text((width / 2, y), line, font=font, anchor='mt', fill='yellow', stroke_width=2, stroke_fill='black')
         y += line_height
     # Validate the rendered alpha bounds, including the outline, rather than
     # relying only on advance widths or the nominal line height.
     bounds = image.getbbox()
-    horizontal_margin = math.ceil(width * .06)
-    vertical_margin = max(4, round(height * .02))
     if (not bounds or bounds[0] < horizontal_margin or bounds[2] > width - horizontal_margin
             or bounds[1] < vertical_margin or bounds[3] > bottom):
-        raise RuntimeError('Phụ đề vượt vùng an toàn')
+        raise RuntimeError(f'Phụ đề vượt vùng an toàn: bbox={bounds}, safe={safe}, font={font.size}')
     image.save(output)
 
 
-def subtitle_chunks(text, width, height, temp, index, above):
-    # Divide only at word boundaries; keep one font size for the whole video.
+def subtitle_chunks(text, width, height, temp, index, bottom):
+    # Balance short displays (e.g. 9 syllables -> 3/3/3), without changing speech.
     chunks = []
-    words = []
+    remaining = text.split()
     candidate_path = temp / f'caption-{index}-candidate.png'
-    for word in text.split():
-        candidate = ' '.join(words + [word])
-        try:
-            subtitle_image(candidate, width, height, candidate_path, above)
-        except RuntimeError as exc:
-            if str(exc) != 'Phụ đề không vừa hai dòng' or not words:
-                raise
-            chunks.append(' '.join(words))
-            words = [word]
-        else:
-            words.append(word)
-    if words:
-        chunks.append(' '.join(words))
+    while remaining:
+        count = math.ceil(len(remaining) / math.ceil(len(remaining) / 4))
+        while True:
+            candidate = ' '.join(remaining[:count])
+            try:
+                subtitle_image(candidate, width, height, candidate_path, bottom)
+            except RuntimeError as exc:
+                if str(exc) != 'Phụ đề không vừa hai dòng' or count == 1:
+                    raise
+                count -= 1
+            else:
+                break
+        chunks.append(candidate)
+        remaining = remaining[count:]
     return chunks
 
 
-class OCRFrames:
-    """Indexed OCR observations; sampled records never imply intervening coverage."""
-    def __init__(self, path):
-        self.db = sqlite3.connect(path)
-        self.db.execute('CREATE TABLE frames (time REAL, data TEXT)')
-        self.count = 0
-        self.scope = 'legacy'
-
-    def append(self, frame):
-        self.db.execute('INSERT INTO frames VALUES (?, ?)', (float(frame['time']), json.dumps(frame, ensure_ascii=False)))
-        self.count += 1
-
-    def finish(self):
-        self.db.execute('CREATE INDEX frames_time ON frames(time)')
-        self.db.commit()
-
-    def __len__(self):
-        return self.count
-
-    def __iter__(self):
-        return self.within(float('-inf'), float('inf'))
-
-    def within(self, start, end):
-        for (data,) in self.db.execute('SELECT data FROM frames WHERE time >= ? AND time <= ? ORDER BY rowid', (start, end)):
-            yield json.loads(data)
-
-
-class OCRMatches:
-    def __init__(self, db):
-        self.db = db
-
-    def __iter__(self):
-        return self.within(float('-inf'), float('inf'))
-
-    def within(self, start, end):
-        return self.db.execute('SELECT time, top, text, matched, outside FROM matches WHERE time >= ? AND time <= ? ORDER BY rowid', (start, end))
-
-
-def ocr_manifest(segments, duration):
-    """Bounded requests; frame selection uses decoded timestamps in the worker."""
-    samples = {}
-    def add(timestamp, purpose):
-        timestamp = min(max(0.0, timestamp), duration)
-        purposes = samples.setdefault(timestamp, [])
-        if purpose not in purposes:
-            purposes.append(purpose)
-    first = segments[0]['offsets']['from'] / 1000
-    for delay in (.5, 2):
-        add(first + delay, 'position')
-    for timestamp in range(30, math.ceil(duration), 30):
-        add(float(timestamp), 'position')
-    uncertain = []
-    for segment in segments:
-        tokens = segment.get('tokens')
-        if not isinstance(tokens, list) or any(not isinstance(token, dict) for token in tokens):
-            continue
-        probabilities = [token.get('p') for token in tokens
-                         if isinstance(token.get('text'), str) and not token['text'].startswith('[_')
-                         and isinstance(token.get('p'), (int, float)) and math.isfinite(token['p'])
-                         and 0 <= token['p'] < .6]
-        if probabilities:
-            uncertain.append((min(probabilities), segment['offsets']['from'] / 1000,
-                              segment['offsets']['to'] / 1000))
-    extra = 0
-    for _, start, end in sorted(uncertain):
-        reusable = next((t for t in sorted(samples) if start <= t <= end), None)
-        if reusable is not None:
-            add(reusable, 'content')
-        elif extra < 3:
-            add((start + end) / 2, 'content')
-            extra += 1
-    return {'version': 1, 'scope': 'sampled', 'duration': duration,
-            'extra_budget': 3, 'extra_samples': extra,
-            'samples': [{'time': t, 'purposes': purposes} for t, purposes in sorted(samples.items())]}
-
-
-def checked_ocr_subtitles(video, segments, duration, visual, temp):
-    if not os.environ.get('TTVIDEO_OCR_COMMAND'):
-        ocr_python = os.environ.get('TTVIDEO_OCR_PYTHON', str(ROOT / '.venv-ocr/bin/python'))
-        if not shutil.which(ocr_python):
-            raise RuntimeError('Thiếu môi trường OCR; chạy ./scripts/setup_ocr.sh')
-        ocr_models = Path(os.environ.get('TTVIDEO_OCR_MODELS', str(ROOT / '.models/paddleocr')))
-        required = ('inference.json', 'inference.pdiparams', 'inference.yml', 'config.json')
-        if not all((ocr_models / model_name / name).is_file() for model_name in ('PP-OCRv5_server_det', 'PP-OCRv5_server_rec') for name in required):
-            raise RuntimeError(f'Thiếu model PaddleOCR tại {ocr_models}; chạy ./scripts/setup_ocr.sh')
-    # The prepared local OCR runtime is optional; no model downloads here.
-    command = os.environ.get('TTVIDEO_OCR_COMMAND')
-    default_ocr_python = sys.executable if command else str(ROOT / '.venv-ocr' / 'bin' / 'python')
-    ocr_python = os.environ.get('TTVIDEO_OCR_PYTHON', default_ocr_python)
-    if not command and 'TTVIDEO_OCR_PYTHON' not in os.environ and not Path(default_ocr_python).is_file():
-        raise RuntimeError('Thiếu môi trường OCR; chạy ./scripts/setup_ocr.sh')
-    executable = [ocr_python, command] if command else [ocr_python, str(ROOT / 'subtitle_ocr.py')]
-    manifest = ocr_manifest(segments, duration)
-    timeout = float(os.environ.get('TTVIDEO_OCR_TIMEOUT', str(min(172800, 60 + 30 * len(manifest['samples'])))))
-    if not math.isfinite(timeout) or not 0 < timeout <= 172800:
-        raise RuntimeError('TTVIDEO_OCR_TIMEOUT phải lớn hơn 0 và không quá 172800 giây')
-    manifest_path = temp / 'ocr-manifest.json'
-    manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
-    print('OCR manifest ' + json.dumps(manifest), file=sys.stderr, flush=True)
-    print(f"OCR requested samples={len(manifest['samples'])} extra={manifest['extra_samples']}/3", file=sys.stderr, flush=True)
-    result = run(executable + [str(video), str(duration), str(temp), str(manifest_path)], 'Định vị phụ đề gốc', timeout=timeout, attempts=1, progress=True)
-    result_data = json.loads(result.stdout)
-    frames = OCRFrames(temp / 'ocr.sqlite')
-    if isinstance(result_data, dict):
-        path = temp / 'ocr-frames.jsonl'
-        count = result_data.get('count')
-        sampled = result_data.get('scope') == 'sampled' or 'version' in result_data
-        if sampled:
-            frames.scope = 'sampled'
-            if (result_data.get('version') != 1 or result_data.get('scope') != 'sampled'
-                    or result_data.get('requested_count') != len(manifest['samples'])
-                    or type(count) is not int or not 0 < count <= len(manifest['samples'])):
-                raise RuntimeError('Ngân sách/kết quả OCR lấy mẫu không hợp lệ')
-        elif not command:
-            raise RuntimeError('Worker OCR phải trả phạm vi lấy mẫu có phiên bản')
-        if result_data.get('jsonl') != str(path) or type(count) is not int or count <= 0 or not path.is_file():
-            raise RuntimeError('Không đủ bằng chứng OCR để xác định phụ đề gốc hoặc vùng chữ an toàn')
-        with path.open(encoding='utf-8') as source:
-            previous_time = -1
-            for line in source:
-                frame = json.loads(line)
-                if sampled:
-                    timestamp = frame.get('time')
-                    if (type(timestamp) not in (int, float) or not math.isfinite(timestamp)
-                            or not 0 <= timestamp <= duration or not previous_time < timestamp or len(frames) >= count):
-                        raise RuntimeError('Ngân sách/kết quả OCR lấy mẫu không hợp lệ')
-                    previous_time = timestamp
-                frames.append(frame)
-        if len(frames) != count:
-            raise RuntimeError('Số frame OCR không khớp kết quả')
-        path.unlink()
-    else:
-        for frame in result_data:
-            frames.append(frame)
-    for frame in frames:
-        if (not isinstance(frame, dict) or type(frame.get('time')) not in (int, float)
-                or not math.isfinite(frame['time']) or not 0 <= frame['time'] <= duration
-                or not isinstance(frame.get('boxes'), list)):
-            raise ValueError('Frame OCR không hợp lệ')
-        for item in frame['boxes']:
-            if (not isinstance(item, dict) or not isinstance(item.get('text'), str)
-                    or not isinstance(item.get('box'), list) or len(item['box']) != 4
-                    or not all(type(x) in (int, float) and math.isfinite(x) for x in item['box'])):
-                raise ValueError('Box OCR không hợp lệ')
-    frames.finish()
-    if not frames or (not any(frame.get('boxes') for frame in frames) and not all(frame.get('blank') is True or frame.get('detector_checked') is True for frame in frames)):
-        raise RuntimeError('Không đủ bằng chứng OCR để xác định phụ đề gốc hoặc vùng chữ an toàn')
-    width, height = int(visual['width']), int(visual['height'])
-    chinese = lambda text: ''.join(c for c in text if '\u4e00' <= c <= '\u9fff')
-    db = frames.db
-    db.execute('CREATE TABLE matches (time REAL, top INTEGER, text TEXT, matched INTEGER, outside INTEGER)')
-    for frame in frames:
-        time = float(frame['time'])
-        speech = chinese(''.join(s['text'] for s in segments
-                                 if s['offsets']['from'] / 1000 <= time <= s['offsets']['to'] / 1000))
-        for item in frame['boxes']:
-            x1, y1, x2, y2 = item['box']
-            text = chinese(item['text'])
-            if not text or not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
-                continue
-            confidence = item.get('confidence')
-            if confidence is not None and (not isinstance(confidence, (int, float))
-                                           or not math.isfinite(confidence) or confidence < .8):
-                continue
-            # A sparse observation needs both speech agreement and plausible
-            # subtitle layout. Unrelated scene text provides no position mark.
-            outside = y1 < height * .5 or x2 < width * .2 or x1 > width * .8
-            common = sum(block.size for block in SequenceMatcher(None, text, speech, autojunk=False).get_matching_blocks())
-            matched = common >= 2 and common / len(text) >= .5
-            if matched and not outside:
-                db.execute('INSERT INTO matches VALUES (?, ?, ?, ?, ?)', (time, y1, text, True, False))
-    db.execute('CREATE INDEX matches_time ON matches(time)')
-    db.commit()
-    return OCRMatches(db), frames
-
-
-def locate_subtitles(video, segments, duration, visual, temp):
-    # OCR is optional. Catch failures only at this boundary; cancellation and all
-    # mandatory pipeline stages keep their normal error behavior.
-    try:
-        regions, frames = checked_ocr_subtitles(video, segments, duration, visual, temp)
-        if not any(True for _ in regions):
-            print('OCR fallback: không có vùng phụ đề đủ căn cứ; giữ ASR/vị trí mặc định.', file=sys.stderr, flush=True)
-        return regions, frames
-    except (RuntimeError, OSError, ValueError, TypeError, KeyError, IndexError, sqlite3.Error) as exc:
-        print(f'OCR fallback: {exc}; giữ ASR/vị trí mặc định, không quét lại.', file=sys.stderr, flush=True)
-        # A failed parser may already have created/partly populated ocr.sqlite.
-        # A separate empty store prevents stale observations or table collisions.
-        frames = OCRFrames(':memory:')
-        frames.finish()
-        frames.db.execute('CREATE TABLE matches (time REAL, top INTEGER, text TEXT, matched INTEGER, outside INTEGER)')
-        return OCRMatches(frames.db), frames
-
-
-
-def reconcile_unclear_speech(fragments, frames, height, regions):
-    # Only correct characters whose own ASR token has low probability. A repeated,
-    # temporally aligned caption must agree everywhere else; OCR alone is not speech.
-    for fragment in fragments:
-        raw_tokens = fragment.get('tokens')
-        if not isinstance(raw_tokens, list) or any(not isinstance(t, dict) for t in raw_tokens):
-            continue
-        tokens = [t for t in raw_tokens if isinstance(t.get('text'), str)
-                  and not re.fullmatch(r'\[_[^]]+\]', t['text']) and type(t.get('p')) in (int, float) and math.isfinite(t['p']) and 0 <= t['p'] <= 1]
-        text = fragment['text'].strip()
-        if not fragment.get('tokens'):
-            continue
-        if not tokens or ''.join(t['text'] for t in tokens).strip() != text:
-            start, end = fragment['offsets']['from'] / 1000, fragment['offsets']['to'] / 1000
-            print(f'ASR fallback: độ tin cậy token không dùng được tại {start:.2f}–{end:.2f}s', file=sys.stderr)
-            continue
-        confidence = [t['p'] for t in tokens for _ in t['text']]
-        leading = len(''.join(t['text'] for t in tokens)) - len(''.join(t['text'] for t in tokens).lstrip())
-        confidence = confidence[leading:leading + len(text)]
-        uncertain = [i for i, p in enumerate(confidence) if p < .3 and '\u4e00' <= text[i] <= '\u9fff']
-        start, end = fragment['offsets']['from'] / 1000, fragment['offsets']['to'] / 1000
-        # Contradictory observations never justify rewriting clear speech.
-        disagreement = False
-        for frame in frames.within(start, end):
-            for item in frame['boxes']:
-                candidate = item['text'].strip()
-                if (not any(t == float(frame['time']) and abs(item['box'][1] - top) <= height * .04 for t, top, *_ in regions.within(float(frame['time']), float(frame['time'])))
-                        or type(item.get('confidence')) not in (int, float)
-                        or not math.isfinite(item['confidence']) or not .9 <= item['confidence'] <= 1):
-                    continue
-                matcher = SequenceMatcher(None, text, candidate, autojunk=False)
-                if matcher.ratio() < .65:
-                    continue
-                for tag, a, b, c, d in matcher.get_opcodes():
-                    if tag != 'equal' and (tag != 'replace' or b - a != d - c
-                                           or any(i not in uncertain for i in range(a, b))):
-                        disagreement = True
-        if disagreement:
-            print(f'ASR fallback: lời thoại và OCR bất đồng tại {start:.2f}–{end:.2f}s', file=sys.stderr)
-            continue
-        if not uncertain:
-            continue
-        candidates = {}
-        for frame in frames.within(start, end):
-            for item in frame['boxes']:
-                candidate = item['text'].strip()
-                x1, y1, x2, y2 = item['box']
-                if (not any(t == float(frame['time']) and abs(y1 - top) <= height * .04 for t, top, *_ in regions.within(float(frame['time']), float(frame['time']))) or len(candidate) != len(text)
-                        or type(item.get('confidence')) not in (int, float)
-                        or not math.isfinite(item['confidence']) or not .9 <= item['confidence'] <= 1):
-                    continue
-                differences = [i for i, (a, b) in enumerate(zip(text, candidate)) if a != b]
-                if set(differences) <= set(uncertain) and len(differences) <= len(text) // 4:
-                    candidates.setdefault((candidate, y1), set()).add(float(frame['time']))
-        # Two distinct actual observations must agree. Unobserved timestamps
-        # carry no positive or negative evidence about a caption's existence.
-        supported = {candidate for (candidate, y), times in candidates.items() if len(times) >= 2}
-        if len(supported) != 1 or len({candidate for candidate, _ in candidates}) != 1:
-            print(f'ASR fallback: OCR chưa đủ căn cứ tại {start:.2f}–{end:.2f}s', file=sys.stderr)
-            continue
-        fragment['text'] = supported.pop()
+def align_subtitle_chunks(chunks, duration):
+    """Split the voice clip's duration across display chunks proportionally
+    to each chunk's word count, without re-recognizing the synthesized voice."""
+    if len(chunks) == 1:
+        return [0.0, duration]
+    weights = [len(chunk.split()) for chunk in chunks]
+    total = sum(weights)
+    boundaries, cumulative = [0.0], 0
+    for weight in weights[:-1]:
+        cumulative += weight
+        boundaries.append(duration * cumulative / total)
+    boundaries.append(duration)
+    return boundaries
 
 
 def remove_silent_asr_fragments(fragments, source):
@@ -574,7 +321,7 @@ def remove_silent_asr_fragments(fragments, source):
     return kept
 
 
-def process(video, output, model, temp, timing):
+def process(video, output, model, temp, timing, subtitle_position):
     info = probe(video)
     streams = info['streams']
     visual = next((s for s in streams if s['codec_type'] == 'video'), None)
@@ -632,9 +379,6 @@ def process(video, output, model, temp, timing):
                 or start < 0 or end <= start or end > (duration + .1) * 1000
                 or (index and start < fragments[index - 1]['offsets']['from'])):
             raise RuntimeError('Timestamp lời thoại không hợp lệ')
-    timing.start('ocr')
-    subtitle_regions, ocr_frames = locate_subtitles(video, fragments, duration, visual, temp)
-    reconcile_unclear_speech(fragments, ocr_frames, int(visual['height']), subtitle_regions)
     timing.start('translation')
     segments = []
     for index, fragment in enumerate(fragments):
@@ -658,6 +402,9 @@ def process(video, output, model, temp, timing):
     if importlib.metadata.version('vieneu') != '3.7.1':
         raise RuntimeError('Cần vieneu==3.7.1')
 
+    # Vi tri phu de Viet co dinh cho toan bo video, do nguoi dung chon truoc
+    # (khong con do OCR vi tri phu de Trung tung doan suy ra nua).
+    subtitle_bottom = round(int(visual['height']) * subtitle_position)
     clips = []
     previous_end = 0.0
     for index, (segment, vietnamese) in enumerate(zip(segments, translations)):
@@ -665,31 +412,19 @@ def process(video, output, model, temp, timing):
         source_end = segment['offsets']['to'] / 1000
         if source_start < 0 or source_end <= source_start or source_end > duration + .1 or (index and source_start < segments[index - 1]['offsets']['from'] / 1000):
             raise RuntimeError(f'Timestamp lời thoại không hợp lệ: {source_start:.2f}–{source_end:.2f}s')
-        # Render each cue as a distinct utterance. Its measured audio duration
-        # gives an actual boundary between the words displayed and spoken.
-        known = list(subtitle_regions.within(float('-inf'), source_start))
-        latest = max((item[0] for item in known), default=None)
-        above = min((item[1] for item in known if item[0] == latest), default=None)
-        # Reserve two lines before splitting so every chunk in this utterance
-        # uses the same position, including a bottom fallback for high regions.
-        height = int(visual['height'])
-        line_height = round(max(16, round(height * .045)) * 1.35)
-        if above is not None and above - max(4, round(height * .015)) - 2 * line_height < max(4, round(height * .02)):
-            above = None
+        # Keep one continuous voice per translated utterance, independent of
+        # the much shorter display chunks.
         try:
-            chunks = subtitle_chunks(vietnamese, int(visual['width']), int(visual['height']), temp, index, above)
+            chunks = subtitle_chunks(vietnamese, int(visual['width']), int(visual['height']), temp, index, subtitle_bottom)
         except RuntimeError as exc:
             raise RuntimeError(f'Phụ đề {source_start:.2f}–{source_end:.2f}s: {exc}') from exc
         # A fresh synthesis can have a different duration. Retry the whole
         # utterance, but never overlap speech or alter the chosen 1.6x pace.
         for alignment_attempt in range(3):
-            voices = []
-            for number, chunk in enumerate(chunks):
-                baseline, voice = temp / f'baseline-{index}-{number}.wav', temp / f'voice-{index}-{number}.wav'
-                synthesize_voice(chunk, baseline, source_start, source_end)
-                run(['ffmpeg', '-v', 'error', '-y', '-i', str(baseline), '-af', 'atempo=1.6', str(voice)], 'Điều chỉnh nhịp giọng')
-                voices.append((voice, float(probe(voice)['format']['duration'])))
-            voice_duration = sum(item[1] for item in voices)
+            baseline, voice = temp / f'baseline-{index}.wav', temp / f'voice-{index}.wav'
+            synthesize_voice(vietnamese, baseline, source_start, source_end)
+            run(['ffmpeg', '-v', 'error', '-y', '-i', str(baseline), '-af', 'atempo=1.6', str(voice)], 'Điều chỉnh nhịp giọng')
+            voice_duration = float(probe(voice)['format']['duration'])
             latest_start = math.floor((duration - voice_duration) * 1000) / 1000
             start = max(source_start, previous_end, min(source_start + .2, latest_start))
             start = math.ceil(start * 1000) / 1000
@@ -698,16 +433,14 @@ def process(video, output, model, temp, timing):
                 break
         else:
             raise RuntimeError(f'Không căn được lời thoại {source_start:.2f}–{source_end:.2f}s: giọng Việt {start:.2f}–{end:.2f}s không vừa sau 3 lượt; không cắt lời')
+        boundaries = align_subtitle_chunks(chunks, voice_duration)
         cues = []
-        cue_start = start
-        for number, ((voice, voice_length), chunk) in enumerate(zip(voices, chunks)):
-            cue_end = cue_start + voice_length
+        for number, chunk in enumerate(chunks):
+            cue_start, cue_end = start + boundaries[number], start + boundaries[number + 1]
             caption = temp / f'caption-{index}-{number}.png'
-            subtitle_image(chunk, int(visual['width']), int(visual['height']), caption, above)
+            subtitle_image(chunk, int(visual['width']), int(visual['height']), caption, subtitle_bottom)
             cues.append((caption, cue_start, cue_end))
-            cue_start = cue_end
-        for (voice, _), cue in zip(voices, cues):
-            clips.append((voice, [cue], cue[1], cue[2]))
+        clips.append((voice, cues, start, end))
         previous_end = end
         print(f'Đoạn {index + 1} nguồn {source_start:.2f}–{source_end:.2f}s (mảnh {",".join(map(str, segment["source_ids"]))}): {segment["text"].strip()} | Việt {start:.2f}–{end:.2f}s (1.6x): {vietnamese}', flush=True)
 
@@ -765,25 +498,15 @@ def process(video, output, model, temp, timing):
     os.link(candidate, output)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('video', type=Path)
-    parser.add_argument('--output', type=Path)
-    args = parser.parse_args()
-    video = args.video.resolve()
-    output = (args.output or video.with_name(video.stem + '-vi.mp4')).resolve()
-    if not video.is_file():
-        print('Lỗi: không tìm thấy video đầu vào', file=sys.stderr)
-        return 1
-    if video == output or output.exists():
-        print('Lỗi: đầu ra đã tồn tại hoặc trùng đầu vào', file=sys.stderr)
-        return 1
-    model = Path(os.environ.get('TTVIDEO_WHISPER_MODEL', str(ROOT / '.models/whisper/ggml-large-v3-turbo.bin')))
+VIDEO_EXTENSIONS = {'.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'}
+
+
+def run_single(video, output, model, subtitle_position):
     timing = PipelineTiming()
     success = False
     try:
         with tempfile.TemporaryDirectory(prefix='.ttvideo-', dir=output.parent) as directory:
-            process(video, output, model, Path(directory), timing)
+            process(video, output, model, Path(directory), timing, subtitle_position)
         success = True
     except Exception as exc:
         print(f'Lỗi: {exc}', file=sys.stderr)
@@ -792,6 +515,60 @@ def main():
         timing.finish(success)
     print(f'Video hoàn chỉnh: {output}')
     return 0
+
+
+def run_batch(input_dir, output_dir, model, subtitle_position):
+    output_dir.mkdir(parents=True, exist_ok=True)
+    videos = sorted(p for p in input_dir.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS)
+    if not videos:
+        print(f'Lỗi: không có video nào trong {input_dir}', file=sys.stderr)
+        return 1
+    ok, failed = 0, []
+    for video in videos:
+        output = output_dir / f'{video.stem}-vi.mp4'
+        if video.resolve() == output.resolve() or output.exists():
+            print(f'Bỏ qua {video.name}: đầu ra đã tồn tại hoặc trùng đầu vào ({output})', file=sys.stderr)
+            failed.append(video.name)
+            continue
+        print(f'--- Xử lý {video.name} ---', flush=True)
+        if run_single(video, output, model, subtitle_position) == 0:
+            ok += 1
+        else:
+            failed.append(video.name)
+    print(f'Hoàn tất hàng loạt: {ok} thành công, {len(failed)} lỗi/bỏ qua trên {len(videos)} video.', flush=True)
+    if failed:
+        print('Các file lỗi/bỏ qua: ' + ', '.join(failed), file=sys.stderr)
+    return 1 if failed else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('video', type=Path,
+                         help='File video, hoặc một thư mục chứa nhiều video để xử lý hàng loạt')
+    parser.add_argument('--output', type=Path,
+                         help='File đầu ra (khi video là file) hoặc thư mục đầu ra (khi video là thư mục); '
+                              'mặc định cùng thư mục đầu vào, hậu tố "-vi.mp4"')
+    parser.add_argument('--subtitle-position', type=float, default=0.91,
+                         help='Vị trí mép dưới khối phụ đề Việt, theo tỉ lệ chiều cao khung hình tính từ trên '
+                              'xuống (0-1); phụ đề Trung trong video của bạn thường nằm ở vị trí cố định nên '
+                              'chọn một giá trị khớp video trước khi chạy. Mặc định 0.91 (gần đáy khung hình)')
+    args = parser.parse_args()
+    if not math.isfinite(args.subtitle_position) or not 0 < args.subtitle_position <= 1:
+        print('Lỗi: --subtitle-position phải lớn hơn 0 và không quá 1', file=sys.stderr)
+        return 1
+    video = args.video.resolve()
+    if not video.exists():
+        print('Lỗi: không tìm thấy video hoặc thư mục đầu vào', file=sys.stderr)
+        return 1
+    model = Path(os.environ.get('TTVIDEO_WHISPER_MODEL', str(ROOT / '.models/whisper/ggml-large-v3-turbo.bin')))
+    if video.is_dir():
+        output_dir = (args.output or video.with_name(video.name + '-outputs')).resolve()
+        return run_batch(video, output_dir, model, args.subtitle_position)
+    output = (args.output or video.with_name(video.stem + '-vi.mp4')).resolve()
+    if video == output or output.exists():
+        print('Lỗi: đầu ra đã tồn tại hoặc trùng đầu vào', file=sys.stderr)
+        return 1
+    return run_single(video, output, model, args.subtitle_position)
 
 
 if __name__ == '__main__':

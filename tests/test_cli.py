@@ -31,7 +31,7 @@ class CommandTests(unittest.TestCase):
                 capture_output=True, text=True,
             )
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn('video đầu vào', result.stderr.lower())
+            self.assertIn('đầu vào', result.stderr.lower())
             self.assertFalse(output.exists())
 
     def test_corrupt_video_reports_input_error(self):
@@ -115,7 +115,7 @@ class CommandTests(unittest.TestCase):
             (root / 'whisper-cli').write_text("#!/bin/sh\ntouch " + str(marker) + "\nexit 1\n")
             (root / 'whisper-cli').chmod(0o755)
             (root / 'vieneu.py').write_text("class Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): pass\n")
-            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OCR_COMMAND=str(root / 'unused.py'), PYTHONPATH=str(root))
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(model), PYTHONPATH=str(root))
             result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True, timeout=10)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('libx264', result.stderr)
@@ -133,7 +133,7 @@ class CommandTests(unittest.TestCase):
             (root / 'ffmpeg').symlink_to(ffmpeg)
             (root / 'ffprobe').symlink_to(ffprobe)
             (root / 'vieneu.py').write_text("raise RuntimeError('voice was loaded')\n")
-            env = dict(os.environ, PATH=str(root), TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OCR_COMMAND=str(root / 'unused.py'), PYTHONPATH=str(root))
+            env = dict(os.environ, PATH=str(root), TTVIDEO_WHISPER_MODEL=str(model), PYTHONPATH=str(root))
             result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video)], env=env, capture_output=True, text=True, timeout=10)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('whisper-cli', result.stderr)
@@ -156,7 +156,7 @@ class CommandTests(unittest.TestCase):
                 def log_message(self, *args): pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OCR_COMMAND=str(root / 'unused.py'), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root))
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root))
             try:
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True, timeout=10)
             finally:
@@ -177,7 +177,7 @@ class CommandTests(unittest.TestCase):
             whisper.write_text("#!/bin/sh\ntouch " + str(marker) + "\nexit 1\n")
             whisper.chmod(0o755)
             (root / 'vieneu.py').write_text("class Vieneu:\n def __init__(self, **kw): raise FileNotFoundError('missing voice')\n")
-            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OCR_COMMAND=str(root / 'unused-ocr.py'), PYTHONPATH=str(root))
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(model), PYTHONPATH=str(root))
             result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True, timeout=10)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('Mai Anh', result.stderr)
@@ -194,34 +194,11 @@ class CommandTests(unittest.TestCase):
             whisper = root / 'whisper-cli'
             whisper.write_text("#!/bin/sh\ntouch " + str(marker) + "\nexit 1\n")
             whisper.chmod(0o755)
-            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OCR_COMMAND=str(root / 'unused-ocr.py'), TTVIDEO_FONT=str(root / 'missing.ttf'))
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_FONT=str(root / 'missing.ttf'))
             result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True, timeout=10)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('font', result.stderr.lower())
             self.assertFalse(marker.exists())
-            self.assertFalse(output.exists())
-
-    def test_ocr_longer_bounded_timeout_falls_back_without_masking_tts_failure(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
-            model.touch()
-            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine', '-t', '1', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
-            whisper = root / 'whisper-cli'
-            whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'你好','offsets':{'from':0,'to':900}}]}))\n")
-            whisper.chmod(0o755)
-            ocr = root / 'ocr.py'
-            ocr.write_text("import time; time.sleep(0.5); print('[]')\n")
-            (root / 'vieneu.py').write_text("class Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): pass\n")
-            server = HTTPServer(('127.0.0.1', 0), FakeOllamaHandler)
-            threading.Thread(target=server.serve_forever, daemon=True).start()
-            env = dict(os.environ, PYTHONPATH=str(root), PATH=str(root) + os.pathsep + os.environ['PATH'], TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OCR_COMMAND=str(ocr), TTVIDEO_STAGE_TIMEOUT='0.3', TTVIDEO_OCR_TIMEOUT='2', TTVIDEO_OLLAMA_PORT=str(server.server_port))
-            try:
-                result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True, timeout=10)
-            finally:
-                server.shutdown(); server.server_close()
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn('Không đủ bằng chứng OCR', result.stderr)
             self.assertFalse(output.exists())
 
     def test_missing_model_fails_without_publishing_output(self):
@@ -257,8 +234,6 @@ class SuccessTests(unittest.TestCase):
             whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'第一句。','offsets':{'from':0,'to':1000}},{'text':'第二句。','offsets':{'from':1000,'to':2000}},{'text':'第三句','offsets':{'from':5000,'to':6000}}]}))\n")
             whisper.chmod(0o755)
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
-            ocr = root / 'ocr.py'
-            ocr.write_text("import json; print(json.dumps([{'time':0.5,'blank':True,'boxes':[]},{'time':1.5,'blank':True,'boxes':[]}]))")
             class Handler(FakeOllamaHandler):
                 calls = 0
                 def do_POST(self):
@@ -274,7 +249,7 @@ class SuccessTests(unittest.TestCase):
                 def log_message(self, *args): pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            env = dict(os.environ, TTVIDEO_OCR_COMMAND=str(ocr), TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], http_proxy='http://127.0.0.1:9', no_proxy='')
+            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], http_proxy='http://127.0.0.1:9', no_proxy='')
             try:
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
             finally:
@@ -311,8 +286,6 @@ class SuccessTests(unittest.TestCase):
             whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'第一','offsets':{'from':0,'to':1000}},{'text':'句话。','offsets':{'from':1000,'to':2000}},{'text':'第三句','offsets':{'from':5000,'to':6000}}]}))\n")
             whisper.chmod(0o755)
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
-            ocr = root / 'ocr.py'
-            ocr.write_text("import json; print(json.dumps([{'time':0.5,'blank':True,'boxes':[]},{'time':1.5,'blank':True,'boxes':[]}]))")
             class Handler(FakeOllamaHandler):
                 calls = 0
                 def do_POST(self):
@@ -326,7 +299,7 @@ class SuccessTests(unittest.TestCase):
                 def log_message(self, *args): pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            env = dict(os.environ, TTVIDEO_OCR_COMMAND=str(ocr), TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
+            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
             try:
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
             finally:
@@ -363,8 +336,6 @@ class SuccessTests(unittest.TestCase):
             whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'第一','offsets':{'from':0,'to':3000}},{'text':'句话。','offsets':{'from':3000,'to':5500}},{'text':'第三句','offsets':{'from':8000,'to':9000}}]}))\n")
             whisper.chmod(0o755)
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
-            ocr = root / 'ocr.py'
-            ocr.write_text("import json; print(json.dumps([{'time':0.5,'blank':True,'boxes':[]},{'time':1.5,'blank':True,'boxes':[]}]))")
             class Handler(FakeOllamaHandler):
                 calls = 0
                 def do_POST(self):
@@ -378,7 +349,7 @@ class SuccessTests(unittest.TestCase):
                 def log_message(self, *args): pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            env = dict(os.environ, TTVIDEO_OCR_COMMAND=str(ocr), TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
+            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
             try:
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
             finally:
@@ -415,8 +386,6 @@ class SuccessTests(unittest.TestCase):
             whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'第%d句'%i,'offsets':{'from':(i-1)*1700,'to':(i-1)*1700+1000}} for i in range(1,9)]}))\n")
             whisper.chmod(0o755)
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
-            ocr = root / 'ocr.py'
-            ocr.write_text("import json; print(json.dumps([{'time':0.5,'blank':True,'boxes':[]},{'time':1.5,'blank':True,'boxes':[]}]))")
             class Handler(FakeOllamaHandler):
                 calls = 0
                 def do_POST(self):
@@ -432,7 +401,7 @@ class SuccessTests(unittest.TestCase):
                 def log_message(self, *args): pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            env = dict(os.environ, TTVIDEO_OCR_COMMAND=str(ocr), TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
+            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
             try:
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
             finally:
@@ -467,8 +436,6 @@ class SuccessTests(unittest.TestCase):
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
             voice_file = root / 'vieneu.py'
             voice_file.write_text(voice_file.read_text().replace(" def infer(self, text, **kw): return", " def infer(self, text, **kw):\n  import os, errno\n  p=os.environ.get('TTS_FAILURE_COUNTER')\n  if p and not os.path.exists(p):\n   open(p, 'w').write('failed once')\n   raise OSError(errno.EAGAIN, 'temporarily unavailable')\n  return"))
-            ocr = root / 'ocr.py'
-            ocr.write_text("import json,sys; json.dump([{'time':0.5,'blank':True,'boxes':[]},{'time':1.5,'blank':True,'boxes':[]}],sys.stdout)")
             class Handler(FakeOllamaHandler):
                 def do_POST(self):
                     self.rfile.read(int(self.headers['Content-Length']))
@@ -480,7 +447,7 @@ class SuccessTests(unittest.TestCase):
                     pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            env = dict(os.environ, TTVIDEO_OCR_COMMAND=str(ocr), TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
+            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
             try:
                 raced = root / 'raced.mp4'
                 race_env = dict(env, RACE_OUTPUT=str(raced))
@@ -532,8 +499,6 @@ class SuccessTests(unittest.TestCase):
             whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'你好','offsets':{'from':0,'to':1000}}]}))\n")
             whisper.chmod(0o755)
             (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
-            ocr = root / 'ocr.py'
-            ocr.write_text("import json,sys; json.dump([{'time':0.5,'blank':True,'boxes':[]},{'time':1.5,'blank':True,'boxes':[]}],sys.stdout)")
             class Handler(FakeOllamaHandler):
                 def do_POST(self):
                     self.rfile.read(int(self.headers['Content-Length']))
@@ -545,7 +510,7 @@ class SuccessTests(unittest.TestCase):
                     pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            env = dict(os.environ, TTVIDEO_OCR_COMMAND=str(ocr), TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
+            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
             try:
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
             finally:
@@ -559,12 +524,12 @@ class SuccessTests(unittest.TestCase):
                 image = subprocess.check_output(['ffmpeg', '-v', 'error', '-ss', str(second), '-i', str(output), '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-'])
                 frames.append(image)
             self.assertNotEqual(frames[0], frames[1])
-            # The fake voice lasts 1.25 s per cue, starting at 0.2 s. Check
-            # frames immediately around the 1.45 s boundary on a 10 fps video.
+            # One continuous fake voice lasts ~1.25 s, starting at 0.2 s.
+            # The first four-word display ends near 0.41 s on a 10 fps video.
             from PIL import Image
             import io
             masks = []
-            for second in (1.4, 1.5, 1.6):
+            for second in (0.4, 0.5, 0.6):
                 data = subprocess.check_output(['ffmpeg', '-v', 'error', '-ss', str(second), '-i', str(output), '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-'])
                 picture = Image.open(io.BytesIO(data)).convert('RGB')
                 masks.append({(x, y) for y in range(picture.height) for x in range(picture.width)
@@ -572,12 +537,60 @@ class SuccessTests(unittest.TestCase):
             self.assertTrue(all(masks))
             self.assertGreater(len(masks[0] ^ masks[1]), 20)
             self.assertLess(len(masks[1] ^ masks[2]), 20)
-            # Each displayed chunk is spoken separately, so transitions use the
-            # real durations of the synthesized chunks, not character counts.
+            # Many short displays must not multiply the synthesized audio.
             import numpy as np
             decoded = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', str(output), '-vn', '-ac', '1', '-ar', '22050', '-f', 'f32le', '-'])
             active = np.flatnonzero(np.abs(np.frombuffer(decoded, dtype='<f4')) > .01)
-            self.assertGreater((active[-1] - active[0]) / 22050, 2.0)
+            self.assertGreater((active[-1] - active[0]) / 22050, 1.1)
+            self.assertLess((active[-1] - active[0]) / 22050, 1.4)
+
+    def test_batch_processes_every_video_in_input_folder_into_output_folder(self):
+        try:
+            import PIL, numpy, importlib.metadata
+            if importlib.metadata.version('vieneu') != '3.7.1':
+                self.skipTest('requires voice environment')
+        except (ImportError, importlib.metadata.PackageNotFoundError):
+            self.skipTest('requires voice environment')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inputs, outputs, model = root / 'inputs', root / 'outputs', root / 'model.bin'
+            inputs.mkdir()
+            model.touch()
+            for name in ('first.mp4', 'second.mp4'):
+                subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=22050,volume=0.01', '-t', '3', '-c:v', 'mpeg4', '-c:a', 'aac', str(inputs / name)], check=True)
+            # A pre-existing output must be skipped rather than overwritten.
+            outputs.mkdir()
+            (outputs / 'second-vi.mp4').write_text('existing')
+            fake_bin = root / 'bin'
+            fake_bin.mkdir()
+            whisper = fake_bin / 'whisper-cli'
+            whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'你好','offsets':{'from':0,'to':900}}]}))\n")
+            whisper.chmod(0o755)
+            (root / 'vieneu.py').write_text("import numpy as np, wave\nclass Vieneu:\n def __init__(self, **kw): pass\n def get_preset_voice(self, name): return {}\n def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n def save(self, audio, path):\n  with wave.open(str(path), 'wb') as f:\n   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
+            class Handler(FakeOllamaHandler):
+                def do_POST(self):
+                    self.rfile.read(int(self.headers['Content-Length']))
+                    payload = json.dumps({'message': {'content': json.dumps([{'id': 1, 'translation': 'Xin chao'}])}}).encode()
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(payload)
+                def log_message(self, *args):
+                    pass
+            server = HTTPServer(('127.0.0.1', 0), Handler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
+            try:
+                result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(inputs), '--output', str(outputs)], env=env, capture_output=True, text=True)
+            finally:
+                server.shutdown()
+                server.server_close()
+            # "second" was skipped (pre-existing output), so the batch overall fails,
+            # but the unrelated "first" video must still have been published.
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Bỏ qua second.mp4', result.stderr)
+            self.assertTrue((outputs / 'first-vi.mp4').is_file())
+            self.assertEqual((outputs / 'second-vi.mp4').read_text(), 'existing')
+            subprocess.run(['ffmpeg', '-v', 'error', '-i', str(outputs / 'first-vi.mp4'), '-f', 'null', '-'], check=True)
 
 
 if __name__ == '__main__':

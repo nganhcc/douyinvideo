@@ -27,3 +27,7 @@
 ### 2026-11-12 — cập nhật chính sách, chưa đóng nghiệm thu
 
 [Thiết kế đã chốt](../approximate-subtitle-placement.md) và [kế hoạch OCR thưa](../../sparse-subtitle-ocr/spec.md) thay điều kiện cũ: không bảo đảm tránh mọi chữ mỗi frame; vị trí giữ suốt câu từ mốc nguồn hợp lệ trước đó, fallback gần đáy/mốc cũ. Nội dung OCR thiếu/bất đồng/confidence không dùng được giữ ASR. Thiếu OCR runtime/model, worker lỗi/timeout hoặc kết quả sai/rỗng/không đọc được ghi log và fallback; không retry OCR/dense scan. Chỉ sửa ký tự chưa rõ khi ít nhất hai timestamp thực đồng ý và đủ confidence, không coi vùng thời gian chưa quan sát là vắng phụ đề. ASR/Qwen/TTS/input/encode vẫn là lỗi thật, Ctrl+C vẫn hủy. Timeout OCR hữu hạn theo số mẫu, giữ override hợp lệ. Các ghi chép dừng do OCR bên trên là bằng chứng lịch sử trước quyết định này. Giữ Qwen3:8b, Mai Anh 1,6×; chưa nghiệm thu chất lượng/model thật/workload 300 giây và không đánh dấu tiêu chí gốc hoàn tất.
+
+### 2026-11-13 — phụ đề ngắn, giọng liền câu
+
+Người dùng đã chốt [đặc tả phụ đề gọn](../../compact-vietnamese-subtitles/spec.md): font bằng 50% cỡ cũ, tối đa bốn tiếng theo khoảng trắng mỗi lượt, ưu tiên ba đến bốn tiếng. Giọng đọc giữ liền câu; dùng Whisper nhận dạng lại giọng Việt sau nhịp 1,6× để lấy mốc đổi chữ, chấp nhận tăng thời gian xử lý. Quyết định này thay cách tổng hợp giọng riêng cho từng lượt trong các ghi chép cũ bên trên. Chưa đóng nghiệm thu tổng thể của ticket.

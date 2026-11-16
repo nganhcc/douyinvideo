@@ -16,8 +16,14 @@ Chữ xuất hiện trên vật thể hoặc nội dung được quay, như bi�
 **Phụ đề Việt**:
 Bản dịch tiếng Việt được hiển thị thành chữ theo thời gian trong video.
 
+**Lượt hiện phụ đề Việt**:
+Một phần của phụ đề Việt xuất hiện trong một khoảng thời gian liên tục, trước khi được thay bằng phần tiếp theo.
+
+**Tiếng trong phụ đề Việt**:
+Đơn vị chữ được phân cách bằng khoảng trắng khi đếm độ dài một lượt hiện; ví dụ “Việt Nam” gồm hai tiếng.
+
 **Giọng đọc Việt**:
 Lời nói tiếng Việt đọc nội dung đã dịch cho video.
 
-**Vị trí phụ đề ước lượng**:
-Vị trí đặt phụ đề Việt dựa trên những lần quan sát phụ đề gốc trước đó, có thể không phản ánh vị trí phụ đề gốc tại đúng thời điểm câu Việt xuất hiện.
+**Vị trí phụ đề cố định**:
+Tọa độ mép dưới khối phụ đề Việt, do người dùng chọn trước khi chạy (tham số `--subtitle-position`, tỉ lệ 0–1 tính từ đỉnh khung hình xuống) và giữ nguyên cho toàn bộ video. Thay thế cho cơ chế định vị bằng OCR trước đây.

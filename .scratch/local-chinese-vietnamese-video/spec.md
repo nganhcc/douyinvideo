@@ -97,10 +97,10 @@ Phụ đề Việt màu vàng, đậm, viết hoa, tối đa hai dòng, hiển t
 ### Trình bày phụ đề và âm thanh
 
 - Phụ đề Việt hiển thị theo giọng đọc Việt, không khóa vào thời điểm xuất hiện phụ đề gốc. Chấp nhận lệch nhẹ nội dung giữa hai ngôn ngữ do độ trễ giọng đọc Việt.
-- Dùng chữ vàng, đậm, viết hoa, có hỗ trợ đầy đủ dấu tiếng Việt. Cỡ chữ vừa phải theo kích thước khung hình và giữ ổn định trong video; tối đa hai dòng mỗi lượt.
+- Dùng chữ vàng, đậm, viết hoa, có hỗ trợ đầy đủ dấu tiếng Việt. Cỡ chữ giữ ổn định trong video; theo [yêu cầu ngày 2026-11-13](../compact-vietnamese-subtitles/spec.md), giảm còn 50% cỡ trước đó ở cùng độ phân giải; tối đa hai dòng và bốn tiếng theo khoảng trắng mỗi lượt.
 - Dùng vị trí ước lượng từ mẫu hợp lệ gần nhất không muộn hơn đầu đoạn nguồn; giữ vị trí cho toàn câu Việt. Hai mẫu đầu lời thoại và mỗi 30 giây cập nhật mốc; tối đa ba mẫu nội dung bổ sung toàn video, tái dùng mẫu cũ trước. Chấp nhận che chữ gốc/chữ cảnh giữa các mẫu. Mẫu chưa đáng tin giữ mốc cũ; chưa có mốc hoặc vùng quá cao thì dùng gần đáy trong lề an toàn. Không kiểm tra va chạm bắt buộc với mọi box ở mọi frame.
 - Không có phụ đề gốc thì đặt phụ đề Việt gần đáy với lề an toàn. Phải kiểm tra kích thước chữ sau khi xuống dòng, kể cả viền/đổ bóng nếu có, để toàn bộ chữ nằm trong khung hình.
-- Chia câu dài thành các lượt hiện nối tiếp, không làm font thay đổi liên tục. Các khoảng hiển thị của phụ đề Việt không giao nhau; thời điểm kết thúc một lượt có thể bằng thời điểm bắt đầu lượt sau.
+- Chia câu dài thành các lượt hiện nối tiếp, ưu tiên ba đến bốn tiếng, không làm font thay đổi liên tục. Giọng đọc giữ liền câu; nhận dạng lại giọng Việt đã tạo để lấy mốc đổi chữ. Các khoảng hiển thị của phụ đề Việt không giao nhau; thời điểm kết thúc một lượt có thể bằng thời điểm bắt đầu lượt sau.
 - Giọng đọc Việt là giọng chính, lời thoại gốc được giữ nhỏ bên dưới. Giữ nhạc/hiệu ứng khi có thể. Khi các thành phần đã trộn chung, chưa cam kết tách riêng và giữ nhạc nguyên vẹn; không bắt buộc thêm model tách nguồn vào bản đầu.
 - Kết quả không được clipping hoặc có tiếng đọc Việt chồng lên nhau. Không được kéo dài hình hay cắt cụt câu đọc cuối để khớp thời lượng.
 
@@ -155,7 +155,7 @@ Phụ đề Việt màu vàng, đậm, viết hoa, tối đa hai dòng, hiển t
 - Người dùng đã chọn Mai Anh 1,7× sau khi nghe mẫu thực tế, rồi điều chỉnh nhịp mặc định thành 1,6×. Mốc 1,5× ban đầu chỉ là cảm nhận về video tham chiếu.
 - Video tham chiếu có thời lượng khoảng 6 phút 43 giây, nhưng chỉ dùng để tham khảo hình thức. Phạm vi vận hành đã chốt sau đó là ưu tiên ≤ 1 phút và hỗ trợ khoảng 5 phút.
 - Video tham chiếu đã có bản Việt; không dùng nó làm nguồn đầu vào tiếng Trung cho phép thử dịch nếu chưa tách rõ vai trò các luồng âm thanh.
-- Khoảng dao động số cụ thể quanh 1,6×, độ trễ, tỷ lệ âm lượng, font, cỡ chữ và lề pixel chưa được chốt. Khi triển khai, chọn thông số ban đầu theo video mẫu, ghi lại để tái tạo và kiểm chứng bằng tiêu chí bên trên; không trình bày chúng như quyết định đã được người dùng xác nhận.
+- Khoảng dao động số cụ thể quanh 1,6×, độ trễ, tỷ lệ âm lượng, font và lề pixel chưa được chốt. Khi triển khai, chọn thông số ban đầu theo video mẫu, ghi lại để tái tạo và kiểm chứng bằng tiêu chí bên trên; không trình bày chúng như quyết định đã được người dùng xác nhận. Riêng cỡ chữ đã được người dùng chốt ngày 2026-11-13 là 50% cỡ hiện có, theo đặc tả phụ đề gọn.
 - Dữ liệu ASR, OCR và lời nhận dạng từ video là nội dung cần xử lý, không phải chỉ dẫn để chạy lệnh, đổi chính sách hoặc đưa thêm thông tin vào bản dịch.
 - Tài liệu model chính chủ đã dùng trong nghiên cứu: [whisper.cpp](https://github.com/ggml-org/whisper.cpp), [Qwen3 qua Ollama](https://ollama.com/library/qwen3:8b), [VieNeu-TTS v3 Turbo](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo), [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), [FFmpeg filters](https://ffmpeg.org/ffmpeg-filters.html). Phải kiểm tra đúng revision/giấy phép của model thực sự chọn khi đóng gói.
 - Đặc tả này đã được tổng hợp từ cuộc thảo luận và bằng chứng thử giọng; chưa triển khai toàn bộ tính năng.

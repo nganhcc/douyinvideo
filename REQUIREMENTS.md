@@ -48,3 +48,14 @@ Các yêu cầu sản phẩm bên dưới đã được người dùng xác nh�
 
 - Chưa cam kết hỗ trợ mọi định dạng hoặc thời lượng không giới hạn.
 - Đã chọn giọng Mai Anh và nhịp mặc định 1,6× từ phép thử local. Các model ASR/dịch/OCR và thông số độ trễ, âm lượng, kích thước chữ vẫn cần kiểm chứng.
+
+## Cập nhật 2026-11-16: bỏ định vị phụ đề bằng OCR, thêm xử lý hàng loạt
+
+Người dùng đã thay đổi hai quyết định ở trên sau khi dùng thử:
+
+- **Vị trí phụ đề Việt không còn suy ra từ OCR phụ đề Trung nữa.** Lý do: phụ đề Trung trong các video nguồn của người dùng thường nằm ở một vị trí cố định, nên không cần (và không muốn) cơ chế dò tự động phức tạp, chậm (OCR tốn thêm 30-50s/video trong các phép đo trước đó) và có thể sai. Thay bằng tham số dòng lệnh `--subtitle-position` (tỉ lệ 0-1 tính từ đỉnh khung hình xuống mép dưới khối phụ đề Việt, mặc định 0,91), người dùng tự chọn một lần cho video/bộ video có cùng layout. Toàn bộ module `subtitle_ocr.py`, `.venv-ocr`, `scripts/setup_ocr.sh` và cơ chế đối chiếu lời khó nghe qua OCR (`reconcile_unclear_speech`) đã bị gỡ khỏi repo — không giữ lại dù chỉ cho mục đích đối chiếu ASR, theo yêu cầu đơn giản hóa của người dùng.
+- **Xử lý hàng loạt theo thư mục đã được xác nhận và triển khai**, không còn "bàn sau" như dòng gốc ở trên: truyền một thư mục làm đối số `video` sẽ xử lý mọi video hợp lệ trong đó và xuất vào thư mục `--output` (mặc định `<tên-thư-mục>-outputs` cạnh thư mục nguồn). Mỗi video vẫn dùng chính sách lỗi/không ghi đè như luồng một file; một video lỗi không dừng các video còn lại trong lô. Liên kết TikTok/YouTube trực tiếp vẫn ngoài phạm vi.
+
+## Cập nhật 2026-11-16 (tiếp): bỏ căn mốc phụ đề nhiều lượt bằng nhận dạng lại giọng Việt
+
+Code WIP có sẵn trong working tree (`align_subtitle_chunks`/`subtitle_boundaries`, chưa từng commit) dùng whisper-cli nhận dạng lại giọng Việt sau khi tăng nhịp 1,6× để tìm mốc đổi lượt phụ đề chính xác theo từng tiếng; cơ chế này fail-closed (báo lỗi `Không xác định được mốc đổi lượt phụ đề theo giọng Việt` khi không đủ khớp) và trong thực tế hay fail với câu dịch dài trên video thật. Người dùng yêu cầu đơn giản hóa: **chia đều thời lượng giọng đọc cho các lượt hiện theo tỉ lệ số tiếng mỗi lượt**, không nhận dạng lại giọng Việt nữa — ví dụ câu Việt dài 30 giây chia 5 lượt bằng nhau thì mỗi lượt hiện khoảng 6 giây liên tiếp (tỉ lệ chính xác theo số tiếng từng lượt, không nhất thiết bằng nhau tuyệt đối nếu các lượt có độ dài chữ khác nhau). `align_subtitle_chunks(chunks, duration)` nay chỉ tính boundary theo tỉ lệ `len(chunk.split())`, không còn gọi whisper-cli lần hai, không còn validate khớp nhận dạng. Đây là đổi hướng có chủ đích khỏi nguyên tắc "không ước lượng theo độ dài chữ" đã nêu ở các mục trên, áp dụng riêng cho bước chia mốc hiển thị phụ đề trong một câu (không áp dụng cho các bước fail-closed khác như căn vừa lời đọc, dịch, hay ASR tiếng Trung).
