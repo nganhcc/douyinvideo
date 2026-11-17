@@ -249,7 +249,7 @@ class SuccessTests(unittest.TestCase):
                 def log_message(self, *args): pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], http_proxy='http://127.0.0.1:9', no_proxy='')
+            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], http_proxy='http://127.0.0.1:9', no_proxy='', TTVIDEO_TRANSLATION_EDIT_PASS='0', TTVIDEO_OLLAMA_THINK='0')
             try:
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
             finally:
@@ -299,7 +299,7 @@ class SuccessTests(unittest.TestCase):
                 def log_message(self, *args): pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
+            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], TTVIDEO_TRANSLATION_EDIT_PASS='0', TTVIDEO_OLLAMA_THINK='0')
             try:
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
             finally:
@@ -349,7 +349,7 @@ class SuccessTests(unittest.TestCase):
                 def log_message(self, *args): pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
+            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], TTVIDEO_TRANSLATION_EDIT_PASS='0', TTVIDEO_OLLAMA_THINK='0')
             try:
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
             finally:
@@ -401,7 +401,7 @@ class SuccessTests(unittest.TestCase):
                 def log_message(self, *args): pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
+            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], TTVIDEO_TRANSLATION_EDIT_PASS='0', TTVIDEO_OLLAMA_THINK='0')
             try:
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
             finally:
@@ -447,7 +447,7 @@ class SuccessTests(unittest.TestCase):
                     pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
+            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], TTVIDEO_TRANSLATION_EDIT_PASS='0', TTVIDEO_OLLAMA_THINK='0')
             try:
                 raced = root / 'raced.mp4'
                 race_env = dict(env, RACE_OUTPUT=str(raced))
@@ -510,7 +510,7 @@ class SuccessTests(unittest.TestCase):
                     pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
+            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], TTVIDEO_TRANSLATION_EDIT_PASS='0', TTVIDEO_OLLAMA_THINK='0')
             try:
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(video), '--output', str(output)], env=env, capture_output=True, text=True)
             finally:
@@ -578,7 +578,7 @@ class SuccessTests(unittest.TestCase):
                     pass
             server = HTTPServer(('127.0.0.1', 0), Handler)
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'])
+            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port), PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], TTVIDEO_TRANSLATION_EDIT_PASS='0', TTVIDEO_OLLAMA_THINK='0')
             try:
                 result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), str(inputs), '--output', str(outputs)], env=env, capture_output=True, text=True)
             finally:
@@ -591,6 +591,79 @@ class SuccessTests(unittest.TestCase):
             self.assertTrue((outputs / 'first-vi.mp4').is_file())
             self.assertEqual((outputs / 'second-vi.mp4').read_text(), 'existing')
             subprocess.run(['ffmpeg', '-v', 'error', '-i', str(outputs / 'first-vi.mp4'), '-f', 'null', '-'], check=True)
+
+    def test_jobs_manifest_loads_tts_model_once_for_the_whole_batch(self):
+        # The old per-segment subprocess reloaded the TTS model for every
+        # subtitle; the stage-batched engine must load it exactly once for
+        # the whole batch (across both videos, both voices), not once per
+        # video and not once per segment.
+        try:
+            import PIL, numpy, importlib.metadata
+            if importlib.metadata.version('vieneu') != '3.7.1':
+                self.skipTest('requires voice environment')
+        except (ImportError, importlib.metadata.PackageNotFoundError):
+            self.skipTest('requires voice environment')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inputs, outputs, model = root / 'inputs', root / 'outputs', root / 'model.bin'
+            inputs.mkdir()
+            model.touch()
+            for name in ('first.mp4', 'second.mp4'):
+                subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=22050,volume=0.01', '-t', '8', '-c:v', 'mpeg4', '-c:a', 'aac', str(inputs / name)], check=True)
+            fake_bin = root / 'bin'
+            fake_bin.mkdir()
+            whisper = fake_bin / 'whisper-cli'
+            # Two fragments per video, spaced well apart: if the TTS model were
+            # still reloaded per segment (the old behaviour), that alone would
+            # be 4 model loads.
+            whisper.write_text("#!/usr/bin/env python3\nimport json,sys\np=sys.argv[sys.argv.index('-of')+1]\nopen(p+'.json','w').write(json.dumps({'transcription':[{'text':'你好。','offsets':{'from':0,'to':900}},{'text':'再见','offsets':{'from':4000,'to':4900}}]}))\n")
+            whisper.chmod(0o755)
+            counter = root / 'tts-model-loads'
+            (root / 'vieneu.py').write_text(
+                "import numpy as np, os, wave\n"
+                "class Vieneu:\n"
+                " def __init__(self, **kw):\n"
+                "  with open(os.environ['TTS_INIT_COUNTER'], 'a') as f: f.write('x\\n')\n"
+                " def get_preset_voice(self, name): return {}\n"
+                " def infer(self, text, **kw): return np.sin(np.arange(44100)*0.03).astype('float32') * 0.2\n"
+                " def save(self, audio, path):\n"
+                "  with wave.open(str(path), 'wb') as f:\n"
+                "   f.setnchannels(1); f.setsampwidth(2); f.setframerate(22050); f.writeframes((audio*32767).astype('<i2').tobytes())\n")
+            class Handler(FakeOllamaHandler):
+                def do_POST(self):
+                    body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                    user_content = json.loads(body['messages'][-1]['content'])
+                    translations = [{'id': seg['id'], 'translation': f"Dich {seg['id']}"} for seg in user_content['segments']]
+                    payload = json.dumps({'message': {'content': json.dumps(translations)}}).encode()
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(payload)
+                def log_message(self, *args):
+                    pass
+            server = HTTPServer(('127.0.0.1', 0), Handler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            manifest = root / 'jobs.json'
+            manifest.write_text(json.dumps([
+                {'video': str(inputs / 'first.mp4'), 'output': str(outputs / 'first-vi.mp4'), 'voice_name': 'Mai Anh'},
+                {'video': str(inputs / 'second.mp4'), 'output': str(outputs / 'second-vi.mp4'), 'voice_name': 'Mai Anh'},
+            ]))
+            env = dict(os.environ, TTVIDEO_WHISPER_MODEL=str(model), TTVIDEO_OLLAMA_PORT=str(server.server_port),
+                       PYTHONPATH=str(root), PATH=str(fake_bin) + os.pathsep + os.environ['PATH'],
+                       TTVIDEO_TRANSLATION_EDIT_PASS='0', TTVIDEO_OLLAMA_THINK='0', TTS_INIT_COUNTER=str(counter))
+            try:
+                result = subprocess.run([sys.executable, str(ROOT / 'translate_video.py'), '--jobs-manifest', str(manifest)],
+                                         env=env, capture_output=True, text=True)
+            finally:
+                server.shutdown()
+                server.server_close()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((outputs / 'first-vi.mp4').is_file())
+            self.assertTrue((outputs / 'second-vi.mp4').is_file())
+            # One load for the shared voice preflight check (both jobs use the
+            # same voice) plus one for the persistent TTS worker that serves
+            # every segment of both videos: 2 total, not one per video/segment
+            # (which would be 1 preflight check per video + 4 segments = 6).
+            self.assertEqual(counter.read_text().count('x'), 2)
 
 
 if __name__ == '__main__':

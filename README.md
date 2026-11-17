@@ -2,7 +2,7 @@
 
 CLI nhận một clip tiếng Trung rõ lời (hoặc một thư mục chứa nhiều clip), nhận dạng giọng nói local, dịch sang tiếng Việt, tổng hợp giọng đọc Mai Anh ở nhịp 1,6× và burn phụ đề Việt vào video. Toàn bộ chạy local sau khi đã chuẩn bị model; không gửi video ra ngoài.
 
-Các đoạn được dịch cùng ngữ cảnh và đọc tuần tự; nếu độ trễ một đoạn vượt 1,5 giây hoặc câu cuối không vừa, lệnh dừng và báo khoảng thời gian nguồn thay vì cắt lời hay chồng câu. Giọng Việt được tạo liền từng câu dịch; phần chữ chia riêng thành các lượt tối đa bốn tiếng theo khoảng trắng, ưu tiên ba đến bốn tiếng. Câu có nhiều lượt chữ được chia thời lượng giọng đọc theo tỉ lệ số tiếng mỗi lượt (không nhận dạng lại giọng Việt), nên các lượt hiện nối tiếp mà không cần bước Whisper thứ hai. Bản này cũng dừng nếu lời đọc không vừa video hoặc phụ đề không vừa hai dòng.
+Các đoạn được dịch theo batch nhỏ (3 câu) nhưng với ngữ cảnh là toàn bộ lời thoại tiếng Trung gốc của video cộng các câu Việt đã dịch ở phần trước, để xưng hô và thuật ngữ nhất quán xuyên suốt video; đọc tuần tự, nếu độ trễ một đoạn vượt 1,5 giây hoặc câu cuối không vừa, lệnh dừng và báo khoảng thời gian nguồn thay vì cắt lời hay chồng câu. Sau khi dịch đúng nghĩa, mặc định có thêm một lượt biên tập lại cho câu văn tự nhiên hơn (tắt được qua `TTVIDEO_TRANSLATION_EDIT_PASS=0`); xem [Dịch tự nhiên hơn](#dịch-tự-nhiên-hơn) bên dưới. Giọng Việt được tạo liền từng câu dịch; phần chữ chia riêng thành các lượt tối đa bốn tiếng theo khoảng trắng, ưu tiên ba đến bốn tiếng. Câu có nhiều lượt chữ được chia thời lượng giọng đọc theo tỉ lệ số tiếng mỗi lượt (không nhận dạng lại giọng Việt), nên các lượt hiện nối tiếp mà không cần bước Whisper thứ hai. Bản này cũng dừng nếu lời đọc không vừa video hoặc phụ đề không vừa hai dòng.
 
 Vị trí hiển thị phụ đề Việt là **cố định, do người dùng chọn trước** qua `--subtitle-position` (xem bên dưới) — không còn dò vị trí phụ đề Trung bằng OCR.
 
@@ -10,6 +10,7 @@ Vị trí hiển thị phụ đề Việt là **cố định, do người dùng 
 
 - FFmpeg/ffprobe có `libx264`, `aac`, filter `overlay`, `atempo`, `amix`, `alimiter`; `whisper-cli` của whisper.cpp và model `ggml-large-v3-turbo.bin` tại `.models/whisper/`, hoặc đặt `TTVIDEO_WHISPER_MODEL` tới model đó.
 - Ollama chạy trên máy tại `127.0.0.1:11434`, tải sẵn `qwen3:8b`. Lệnh chỉ gửi yêu cầu tới loopback, không tự gọi cloud. Có thể đổi cổng loopback qua `TTVIDEO_OLLAMA_PORT`.
+- (Tùy chọn) `translation_style.json` ở repo root để chỉnh xưng hô, thuật ngữ cố định và ví dụ dịch mẫu; xem [Dịch tự nhiên hơn](#dịch-tự-nhiên-hơn).
 - Python với `vieneu==3.7.1`, NumPy và Pillow. Chuẩn bị sẵn VieNeu-TTS v3 Turbo ONNX CPU FP32 và codec vào cache materialize `.models/hf-voice`, hoặc trỏ `HF_HUB_CACHE` tới cache tương đương. Chi tiết revision và tránh symlink: [mẫu giọng Mai Anh](outputs/voice-tests/mai-anh/README.md). Cần font Arial Bold của macOS hoặc đặt `TTVIDEO_FONT` tới font TrueType hỗ trợ tiếng Việt.
 
 ## Chạy một video
@@ -32,6 +33,41 @@ HF_HUB_CACHE="$PWD/.models/hf-voice" .venv-voice/bin/python translate_video.py i
 
 Mỗi video trong `inputs/` được xuất thành `outputs/<tên-file>-vi.mp4`. Không bỏ `--output`, mặc định là thư mục `<tên-thư-mục-input>-outputs` cạnh thư mục nguồn. Một video lỗi (hoặc có output trùng đã tồn tại, sẽ bị bỏ qua) không dừng các video còn lại; lệnh in tóm tắt số thành công/lỗi khi xong và trả về mã lỗi khác 0 nếu có video thất bại.
 
+Dù chạy một video, một thư mục hay `--jobs-manifest` (xem ngay dưới), mỗi lượt chạy xử lý theo **giai đoạn trên toàn bộ video** thay vì hết toàn bộ giai đoạn cho một video rồi mới sang video kế tiếp: tất cả video qua nhận dạng giọng nói, rồi tất cả qua dịch, rồi tất cả qua lồng giọng Việt, rồi tất cả qua ghép/kiểm tra. Nhờ vậy model TTS (và các kiểm tra môi trường dùng chung) chỉ cần nạp một lần cho cả lượt chạy, không phải nạp lại cho từng video hay từng câu phụ đề.
+
+## Chạy hàng loạt với tham số riêng từng video (`--jobs-manifest`)
+
+Khi mỗi video cần giọng đọc, tốc độ, âm lượng hoặc vị trí phụ đề khác nhau, dùng `--jobs-manifest` với một file JSON là mảng các job:
+
+```sh
+HF_HUB_CACHE="$PWD/.models/hf-voice" .venv-voice/bin/python translate_video.py --jobs-manifest jobs.json --output-dir outputs
+```
+
+```json
+[
+  {"video": "inputs/a.mp4", "voice_name": "Mai Anh", "subtitle_position": 0.85},
+  {"video": "inputs/b.mp4", "voice_name": "Thái Sơn", "voice_speed": 1.5, "output": "outputs/b-custom.mp4"}
+]
+```
+
+Mỗi job cần `video`; các trường còn lại (`output`, `subtitle_position`, `voice_speed`, `voice_volume`, `original_volume`, `voice_name`) là tùy chọn, thiếu thì lấy theo cờ `--subtitle-position`/`--voice-speed`/... hoặc mặc định của chúng. Thiếu `output` thì dùng `--output-dir` (hoặc cùng thư mục video nguồn nếu không truyền `--output-dir`) với hậu tố `-vi.mp4`. Quy tắc bỏ qua/báo lỗi/tóm tắt giống hệt chế độ thư mục ở trên. Đây là cách giao diện web (`webui.py`, mục "Xử lý hàng loạt") gửi một lượt chạy hàng loạt với tham số chọn riêng cho từng video.
+
+## Dịch tự nhiên hơn
+
+Bản dịch chạy 2 lượt gọi `qwen3:8b` cho mỗi đoạn: lượt dịch (giữ đúng nghĩa, số liệu) rồi lượt biên tập lại cho câu văn tự nhiên như người Việt bản ngữ viết, không đổi nghĩa. Cả hai lượt đều thấy toàn bộ lời thoại tiếng Trung gốc của video và các câu Việt đã xử lý ở phần trước, để xưng hô/thuật ngữ nhất quán xuyên video thay vì chỉ dựa vào vài câu lân cận.
+
+Sửa `translation_style.json` ở repo root để:
+- `address_terms`: câu mô tả xưng hô cố định, ví dụ `"Người dẫn xưng 'mình', gọi người xem là 'bạn'."` — để trống nếu muốn model tự quyết.
+- `glossary`: danh sách `{"zh": ..., "vi": ...}` cho thuật ngữ hay gặp trong niche nội dung của bạn, áp dụng nhất quán cho mọi video sau này.
+- `examples`: vài cặp câu Trung–Việt mẫu thể hiện văn phong mong muốn, dùng làm ví dụ few-shot. Khi thấy câu dịch nào gượng, sửa tay rồi thêm cặp (câu gốc, câu đã sửa) vào đây để các lần dịch sau học theo.
+
+File này tùy chọn; không có thì dùng cấu hình rỗng. Đổi đường dẫn qua `TTVIDEO_TRANSLATION_STYLE`.
+
+Biến môi trường điều chỉnh tốc độ/chất lượng dịch (mặc định ưu tiên chất lượng):
+- `TTVIDEO_TRANSLATION_EDIT_PASS=0`: tắt lượt biên tập thứ hai, chỉ còn 1 lượt gọi model mỗi đoạn — nhanh hơn, phù hợp khi debug hoặc chạy thử nhanh.
+- `TTVIDEO_OLLAMA_THINK=0`: tắt chế độ suy luận (thinking) của Qwen3 — nhanh hơn đáng kể nhưng câu dịch có thể kém mượt hơn.
+- `TTVIDEO_OLLAMA_NUM_CTX`: ghi đè kích thước ngữ cảnh gửi tới Ollama (mặc định ước lượng theo độ dài transcript, trần 32768); tăng nếu video dài bị cắt ngữ cảnh.
+
 ## Kiểm thử tự động
 
 Bộ test thay thế cục bộ cho ba model (ASR/dịch/giọng) ở phần lớn test case; một số test gọi thật VieNeu để kiểm tra end-to-end nếu môi trường giọng đã sẵn sàng, không chứng minh chất lượng inference trên dữ liệu thật:
@@ -44,9 +80,9 @@ Bộ test thay thế cục bộ cho ba model (ASR/dịch/giọng) ở phần l�
 
 ## Giới hạn thời gian và thử lại
 
-Các tiến trình FFmpeg, FFprobe và Whisper có giới hạn 600 giây mỗi lượt (có thể giảm bằng `TTVIDEO_STAGE_TIMEOUT`, tính bằng giây); khi hết thời gian, cả nhóm tiến trình con được dừng; lỗi mã 75 hoặc hết thời gian được thử tối đa ba lượt, các lỗi tiến trình khác dừng ngay. Dịch Qwen thử tối đa ba lượt mỗi nhóm, sau đó có thể tách nhóm và thử tối đa ba lượt mỗi đoạn; thiếu dịch vụ hoặc model được báo ngay. TTS chạy trong tiến trình riêng có timeout 600 giây mỗi lượt; lỗi tài nguyên tạm thời và giọng rỗng, im lặng hoặc không hữu hạn được thử tối đa ba lượt. Nếu lời đọc không căn vừa, toàn bộ câu được tạo lại tối đa ba lần với cùng nhịp 1,6×; nếu vẫn không vừa thì dừng. Model TTS được nạp lại cho mỗi lượt phụ đề, có thể làm tăng đáng kể thời gian xử lý. Các kiểm tra này không bảo đảm phát hiện lời đọc thừa/lặp hay lỗi ngữ nghĩa. Đầu ra chỉ được công bố sau kiểm tra luồng, codec, kích thước, thời lượng, giải mã và tín hiệu âm thanh; việc tạo tên đích nguyên tử từ chối ghi đè ngay cả khi file xuất hiện trong lúc xử lý.
+Các tiến trình FFmpeg, FFprobe và Whisper có giới hạn 600 giây mỗi lượt (có thể giảm bằng `TTVIDEO_STAGE_TIMEOUT`, tính bằng giây); khi hết thời gian, cả nhóm tiến trình con được dừng; lỗi mã 75 hoặc hết thời gian được thử tối đa ba lượt, các lỗi tiến trình khác dừng ngay. Dịch Qwen thử tối đa ba lượt mỗi nhóm cho cả lượt dịch lẫn lượt biên tập, sau đó có thể tách nhóm và thử tối đa ba lượt mỗi đoạn; thiếu dịch vụ hoặc model được báo ngay. TTS chạy trong tiến trình riêng có timeout 600 giây mỗi lượt; lỗi tài nguyên tạm thời và giọng rỗng, im lặng hoặc không hữu hạn được thử tối đa ba lượt. Nếu lời đọc không căn vừa, toàn bộ câu được tạo lại tối đa ba lần với cùng nhịp đã chọn; nếu vẫn không vừa thì dừng. TTS chạy trong một tiến trình thường trú sống suốt cả lượt chạy (nạp model đúng một lần cho toàn bộ batch, không phải mỗi video hay mỗi câu phụ đề); nếu tiến trình đó treo quá timeout hoặc gặp lỗi, nó bị kill và khởi động lại, chỉ video đang xử lý lúc đó thất bại, các video khác trong batch không bị ảnh hưởng. Các kiểm tra này không bảo đảm phát hiện lời đọc thừa/lặp hay lỗi ngữ nghĩa. Đầu ra chỉ được công bố sau kiểm tra luồng, codec, kích thước, thời lượng, giải mã và tín hiệu âm thanh; việc tạo tên đích nguyên tử từ chối ghi đè ngay cả khi file xuất hiện trong lúc xử lý.
 
-CLI ghi `PIPELINE_PHASE` và `PIPELINE_TIMING` dạng JSON trên stderr: thời gian thực của preflight, ASR, dịch, TTS/căn thời gian, ghép/kiểm tra và tổng; nếu lỗi có công đoạn dừng cùng thời gian đã chạy.
+CLI ghi `PIPELINE_PHASE` và `PIPELINE_TIMING` dạng JSON trên stderr, mỗi dòng có trường `video` (tên file) vì các video trong một batch chạy xen giai đoạn với nhau: thời gian thực của preflight, ASR, dịch, TTS/căn thời gian, ghép/kiểm tra và tổng cho video đó; nếu lỗi có công đoạn dừng cùng thời gian đã chạy.
 
 Nguồn, revision, digest và giấy phép model/codec/giọng đã đối chiếu được ghi tại [docs/model-licenses.md](docs/model-licenses.md). Các digest này ghi nhận môi trường đã thử; CLI chưa bắt buộc pin chúng khi model hoặc cache được cập nhật.
 

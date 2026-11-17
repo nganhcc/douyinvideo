@@ -27,3 +27,9 @@ Lời nói tiếng Việt đọc nội dung đã dịch cho video.
 
 **Vị trí phụ đề cố định**:
 Tọa độ mép dưới khối phụ đề Việt, do người dùng chọn trước khi chạy (tham số `--subtitle-position`, tỉ lệ 0–1 tính từ đỉnh khung hình xuống) và giữ nguyên cho toàn bộ video. Thay thế cho cơ chế định vị bằng OCR trước đây.
+
+**File style dịch**:
+File `translation_style.json` ở repo root, lưu xưng hô cố định, thuật ngữ Trung–Việt cố định và ví dụ dịch mẫu, dùng để giữ nhất quán văn phong giữa các câu trong một video và giữa các video khác nhau.
+
+**Lượt biên tập**:
+Lượt gọi model thứ hai sau khi dịch đúng nghĩa, viết lại câu Việt cho tự nhiên như người bản ngữ, không đổi nghĩa.
