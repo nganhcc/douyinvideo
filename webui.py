@@ -6,6 +6,9 @@ Mở trình duyệt: http://127.0.0.1:8787
 """
 import html
 import json
+import math
+import tempfile
+from functools import lru_cache
 import os
 import subprocess
 import sys
@@ -85,17 +88,40 @@ def list_videos(directory):
     return sorted(p.name for p in directory.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS)
 
 
-def probe_video_dimensions(video_path):
+def source_video(name):
+    path = (INPUT_DIR / name).resolve()
+    if (not name or INPUT_DIR.resolve() not in path.parents or not path.is_file()
+            or path.suffix.lower() not in VIDEO_EXTENSIONS):
+        raise ValueError('Video không hợp lệ')
+    return path
+
+
+@lru_cache(maxsize=32)
+def _probe_video(path, modified, size):
     result = subprocess.run(
-        ['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height',
-         '-of', 'json', str(video_path)],
-        capture_output=True, text=True)
+        ['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
+         'stream=width,height:format=duration', '-of', 'json', str(path)],
+        capture_output=True, text=True, timeout=15)
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or 'ffprobe lỗi')
-    streams = json.loads(result.stdout).get('streams') or []
+    info = json.loads(result.stdout)
+    streams = info.get('streams') or []
     if not streams:
         raise RuntimeError('video không có luồng hình ảnh')
-    return int(streams[0]['width']), int(streams[0]['height'])
+    width, height = int(streams[0]['width']), int(streams[0]['height'])
+    duration = float(info.get('format', {}).get('duration', 0))
+    if width <= 0 or height <= 0 or not math.isfinite(duration) or duration <= 0:
+        raise RuntimeError('Thông tin video không hợp lệ')
+    return width, height, duration
+
+
+def probe_video_info(path):
+    stat = path.stat()
+    return _probe_video(path, stat.st_mtime_ns, stat.st_size)
+
+
+def probe_video_dimensions(video_path):
+    return probe_video_info(video_path)[:2]
 
 
 def run_job(job_id, video_path, output_path, params):
@@ -228,15 +254,18 @@ PAGE = """<!doctype html>
   .stage-failed {{ color: #c0262c; font-weight: 700; }}
   .preview-wrap {{ display: flex; gap: 1rem; align-items: flex-start; margin-top: .6rem; }}
   .preview-controls {{ flex: 1; min-width: 0; }}
-  .preview-stage {{ flex-shrink: 0; width: 220px; background: #0d0d0d; border-radius: 8px; padding: .5rem;
-                    display: flex; justify-content: center; }}
-  #preview_box {{ position: relative; width: 100%; aspect-ratio: 9 / 16; background: #222 url(data:image/svg+xml;utf8,
-                  <svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'><rect width='40' height='40' fill='%23222'/>
-                  <path d='M0 0L40 40M40 0L0 40' stroke='%23333' stroke-width='1'/></svg>) center/40px;
-                  border-radius: 4px; overflow: hidden; }}
-  #preview_sub {{ position: absolute; left: 50%; white-space: nowrap; color: #ffe100; font-weight: 900;
-                  text-shadow: -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000, 0 0 4px #000;
-                  text-transform: uppercase; pointer-events: none; }}
+  .preview-stage {{ flex: 1.3; min-width: 0; background: #111; border-radius: 8px; padding: .7rem; color: #eee; }}
+  #preview_box {{ position: relative; width: 100%; aspect-ratio: 9 / 16; background: #222; overflow: hidden; }}
+  #preview_frame, #preview_sub {{ position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }}
+  #preview_drag {{ position: absolute; margin: 0; padding: 0; background: transparent; border: 1px dashed #fff9;
+                     border-radius: 3px; min-height: 12px; cursor: ns-resize; touch-action: none; }}
+  #preview_drag:focus-visible {{ outline: 2px solid #52baff; }}
+  #preview_box.loading #preview_frame {{ opacity: .4; }}
+  #preview_time {{ width: 100%; }}
+  .preview-stage .hint {{ color: #ccc; }}
+  #preview_message, #subtitle_message {{ min-height: 1.3em; margin-top: .4rem; font-size: .85rem; }}
+  @media (max-width: 580px) {{ .preview-wrap {{ flex-direction: column; }} .preview-stage {{ width: 100%; box-sizing: border-box; }} }}
+
 </style>
 </head>
 <body>
@@ -266,7 +295,7 @@ PAGE = """<!doctype html>
 
   <div class="preview-wrap">
     <div class="preview-controls">
-      <label>Vị trí phụ đề (mép dưới, tỉ lệ chiều cao, 0-1)
+      <label>Vị trí phụ đề (mép dưới, tính từ đỉnh khung hình)
         <div class="row">
           <input type="range" name="subtitle_position" id="subtitle_position" min="0.1" max="1" step="0.01" value="0.91">
           <output for="subtitle_position" id="out_subtitle_position">0.91</output>
@@ -283,14 +312,26 @@ PAGE = """<!doctype html>
       <label>Kiểu chữ phụ đề
         <select name="font_style" id="font_style">{font_style_options}</select>
       </label>
-      <span class="hint">Khung bên cạnh minh hoạ đúng tỉ lệ khung hình video đã chọn; kéo thanh trượt hoặc đổi kiểu chữ để xem phụ đề demo di chuyển/thay đổi theo.</span>
+      <label>Phụ đề mẫu (chỉ dùng xem trước)
+        <input type="text" id="preview_text" value="Phụ đề demo của bạn" maxlength="500">
+      </label>
+      <span class="hint">Kéo khối chữ lên xuống hoặc dùng thanh trượt. Vị trí áp dụng cho toàn video. Thiết lập từng video được giữ đến khi tải lại trang.</span>
     </div>
     <div class="preview-stage">
-      <div id="preview_box"><div id="preview_sub">Phụ đề demo của bạn</div></div>
+      <div id="preview_box" class="loading">
+        <img id="preview_frame" alt="Khung hình video đang chọn" hidden>
+        <img id="preview_sub" alt="" hidden>
+        <button type="button" id="preview_drag" aria-label="Kéo vị trí phụ đề; dùng phím lên xuống để tinh chỉnh" hidden></button>
+      </div>
+      <label for="preview_time">Thời điểm xem trước</label>
+      <input type="range" id="preview_time" min="0" max="0" step="0.1" value="0" disabled>
+      <output id="preview_clock">0:00.0 / 0:00.0</output>
+      <div id="preview_message" role="status" aria-live="polite"></div>
+      <div id="subtitle_message" role="status" aria-live="polite"></div>
     </div>
   </div>
 
-  <label>Tốc độ đọc giọng Việt (atempo, 0.5-2.0)
+  <label>Tốc độ đọc giọng Việt (0.5–2.0×)
     <div class="row">
       <input type="range" name="voice_speed" id="voice_speed" min="0.5" max="2.0" step="0.05" value="1.3">
       <output for="voice_speed" id="out_voice_speed">1.3</output>
@@ -335,46 +376,209 @@ for (const id of ['subtitle_position', 'font_scale', 'voice_speed', 'voice_volum
   input.addEventListener('input', () => out.textContent = input.value);
 }}
 
-const FONT_CSS_FAMILIES = {font_css_families_json};
 const previewBox = document.getElementById('preview_box');
+const previewFrame = document.getElementById('preview_frame');
 const previewSub = document.getElementById('preview_sub');
+const dragHandle = document.getElementById('preview_drag');
 const subtitlePositionInput = document.getElementById('subtitle_position');
-const fontScaleInput = document.getElementById('font_scale');
-const fontStyleSelect = document.getElementById('font_style');
 const videoSelect = document.getElementById('video');
+const timeline = document.getElementById('preview_time');
+const clock = document.getElementById('preview_clock');
+const frameMessage = document.getElementById('preview_message');
+const subtitleMessage = document.getElementById('subtitle_message');
+const stateIds = ['subtitle_position', 'font_scale', 'font_style', 'voice_name', 'voice_speed',
+                  'voice_volume', 'original_volume', 'preview_text', 'preview_time', 'output'];
+const defaults = Object.fromEntries(stateIds.map(id => [id, document.getElementById(id).value]));
+const videoStates = new Map();
+let activeVideo = '', duration = 0, metadataVersion = 0;
+let frameVersion = 0, subtitleVersion = 0;
+let framePending = false, frameBusy = false, subtitlePending = false, subtitleBusy = false;
+let subtitleTimer, drag = null, renderedPosition = .91;
 
-function updatePreviewLayout() {{
-  const boxHeight = previewBox.getBoundingClientRect().height;
-  const position = parseFloat(subtitlePositionInput.value) || 0;
-  const scale = parseFloat(fontScaleInput.value) || 1;
-  const baseSize = Math.max(16, Math.round(boxHeight * .045));
-  const fontSize = Math.max(6, Math.round(baseSize / 2 * scale));
-  previewSub.style.top = (position * 100) + '%';
-  previewSub.style.transform = 'translate(-50%, -100%)';
-  previewSub.style.fontSize = fontSize + 'px';
-  previewSub.style.fontFamily = FONT_CSS_FAMILIES[fontStyleSelect.value] || 'Arial, sans-serif';
+function saveVideoState() {{
+  if (activeVideo) videoStates.set(activeVideo,
+    Object.fromEntries(stateIds.map(id => [id, document.getElementById(id).value])));
 }}
-
-async function updatePreviewAspect() {{
-  const name = videoSelect.value;
-  previewBox.style.aspectRatio = '9 / 16';
-  if (!name) {{ updatePreviewLayout(); return; }}
+function formatTime(value) {{
+  return Math.floor(value / 60) + ':' + (value % 60).toFixed(1).padStart(4, '0');
+}}
+function updateClock() {{
+  clock.textContent = formatTime(Number(timeline.value)) + ' / ' + formatTime(duration);
+}}
+async function responseImage(response) {{
+  if (!response.ok) {{
+    const error = await response.json();
+    throw new Error(error.error || 'Không tải được ảnh xem trước');
+  }}
+  const url = URL.createObjectURL(await response.blob());
   try {{
-    const res = await fetch('/video-info?name=' + encodeURIComponent(name));
-    if (res.ok) {{
-      const info = await res.json();
-      if (info.width && info.height) previewBox.style.aspectRatio = info.width + ' / ' + info.height;
-    }}
-  }} catch (err) {{}}
-  updatePreviewLayout();
+    const picture = new Image();
+    picture.src = url;
+    await picture.decode();
+    return url;
+  }} catch (error) {{ URL.revokeObjectURL(url); throw error; }}
 }}
-
-subtitlePositionInput.addEventListener('input', updatePreviewLayout);
-fontScaleInput.addEventListener('input', updatePreviewLayout);
-fontStyleSelect.addEventListener('change', updatePreviewLayout);
-videoSelect.addEventListener('change', updatePreviewAspect);
-window.addEventListener('resize', updatePreviewLayout);
-updatePreviewAspect();
+function showImage(element, url) {{
+  const old = element.getAttribute('src');
+  element.src = url;
+  element.hidden = false;
+  if (old) URL.revokeObjectURL(old);
+}}
+function clearImage(element) {{
+  const old = element.getAttribute('src');
+  element.removeAttribute('src');
+  element.hidden = true;
+  if (old) URL.revokeObjectURL(old);
+}}
+function queueFrame() {{
+  frameVersion++;
+  framePending = true;
+  previewBox.classList.add('loading');
+  frameMessage.textContent = 'Đang tải khung hình…';
+  updateClock();
+  saveVideoState();
+  loadFrame();
+}}
+async function loadFrame() {{
+  if (frameBusy || !framePending || timeline.disabled) return;
+  frameBusy = true;
+  framePending = false;
+  const version = frameVersion;
+  const query = new URLSearchParams({{name: activeVideo, time: timeline.value}});
+  try {{
+    const url = await responseImage(await fetch('/preview-frame?' + query));
+    if (version !== frameVersion) URL.revokeObjectURL(url);
+    else {{
+      showImage(previewFrame, url);
+      previewBox.classList.remove('loading');
+      frameMessage.textContent = '';
+    }}
+  }} catch (error) {{
+    if (version === frameVersion) {{
+      clearImage(previewFrame);
+      frameMessage.textContent = 'Lỗi xem trước: ' + error.message;
+    }}
+  }} finally {{ frameBusy = false; if (framePending) loadFrame(); }}
+}}
+function queueSubtitle() {{
+  subtitleVersion++;
+  subtitlePending = true;
+  subtitleMessage.textContent = 'Đang cập nhật phụ đề mẫu…';
+  saveVideoState();
+  clearTimeout(subtitleTimer);
+  subtitleTimer = setTimeout(loadSubtitle, 100);
+}}
+async function loadSubtitle() {{
+  if (subtitleBusy || !subtitlePending || timeline.disabled) return;
+  subtitlePending = false;
+  subtitleBusy = true;
+  const version = subtitleVersion;
+  const position = Number(subtitlePositionInput.value);
+  const query = new URLSearchParams({{name: activeVideo, position,
+    scale: document.getElementById('font_scale').value,
+    font: document.getElementById('font_style').value,
+    text: document.getElementById('preview_text').value}});
+  try {{
+    const response = await fetch('/preview-subtitle?' + query);
+    const bounds = JSON.parse(response.headers.get('X-Subtitle-Bounds') || 'null');
+    const url = await responseImage(response);
+    if (version !== subtitleVersion) URL.revokeObjectURL(url);
+    else {{
+      showImage(previewSub, url);
+      previewSub.style.transform = '';
+      renderedPosition = position;
+      const [left, top, right, bottom] = bounds;
+      Object.assign(dragHandle.style, {{left: (left * 100) + '%', top: (top * 100) + '%',
+        width: ((right - left) * 100) + '%', height: ((bottom - top) * 100) + '%'}});
+      dragHandle.hidden = false;
+      subtitleMessage.textContent = '';
+    }}
+  }} catch (error) {{
+    if (version === subtitleVersion) {{
+      clearImage(previewSub);
+      dragHandle.hidden = true;
+      subtitleMessage.textContent = 'Phụ đề mẫu: ' + error.message;
+    }}
+  }} finally {{ subtitleBusy = false; if (subtitlePending) loadSubtitle(); }}
+}}
+function setPosition(position) {{
+  const min = Number(subtitlePositionInput.min), max = Number(subtitlePositionInput.max);
+  subtitlePositionInput.value = Math.max(min, Math.min(max, position)).toFixed(2);
+  document.getElementById('out_subtitle_position').textContent = subtitlePositionInput.value;
+  previewSub.style.transform = 'translateY(' + ((Number(subtitlePositionInput.value) - renderedPosition) * 100) + '%)';
+  queueSubtitle();
+}}
+dragHandle.addEventListener('pointerdown', event => {{
+  if (event.button !== 0) return;
+  event.preventDefault();
+  drag = {{y: event.clientY, position: Number(subtitlePositionInput.value)}};
+  dragHandle.setPointerCapture(event.pointerId);
+}});
+dragHandle.addEventListener('pointermove', event => {{
+  if (!drag) return;
+  setPosition(drag.position + (event.clientY - drag.y) / previewBox.getBoundingClientRect().height);
+}});
+for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {{
+  dragHandle.addEventListener(name, () => {{ drag = null; }});
+}}
+dragHandle.addEventListener('keydown', event => {{
+  if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+  event.preventDefault();
+  setPosition(Number(subtitlePositionInput.value) + (event.key === 'ArrowUp' ? -.01 : .01));
+}});
+for (const id of stateIds) {{
+  if (id === 'preview_time') continue;
+  document.getElementById(id).addEventListener('input', () => {{
+    saveVideoState();
+    if (['subtitle_position', 'font_scale', 'font_style', 'preview_text'].includes(id)) {{
+      if (id === 'subtitle_position') setPosition(Number(subtitlePositionInput.value));
+      else queueSubtitle();
+    }}
+  }});
+}}
+timeline.addEventListener('input', queueFrame);
+async function selectPreviewVideo() {{
+  saveVideoState();
+  activeVideo = videoSelect.value;
+  const version = ++metadataVersion;
+  frameVersion++; subtitleVersion++;
+  framePending = false; subtitlePending = false;
+  drag = null;
+  timeline.disabled = true;
+  clearImage(previewFrame); clearImage(previewSub);
+  dragHandle.hidden = true;
+  previewSub.style.transform = '';
+  previewBox.classList.add('loading');
+  duration = 0;
+  const state = videoStates.get(activeVideo) || defaults;
+  timeline.max = String(Math.max(0, Number(state.preview_time)));
+  for (const id of stateIds) {{
+    const control = document.getElementById(id);
+    control.value = state[id];
+    const out = document.getElementById('out_' + id);
+    if (out) out.textContent = control.value;
+  }}
+  updateClock();
+  subtitleMessage.textContent = '';
+  if (!activeVideo) {{ frameMessage.textContent = 'Chưa có video để xem trước.'; return; }}
+  frameMessage.textContent = 'Đang đọc thông tin video…';
+  try {{
+    const response = await fetch('/video-info?' + new URLSearchParams({{name: activeVideo}}));
+    const info = await response.json();
+    if (!response.ok) throw new Error(info.error || 'Không đọc được video');
+    if (version !== metadataVersion) return;
+    duration = info.duration;
+    previewBox.style.aspectRatio = info.width + ' / ' + info.height;
+    timeline.max = String(duration);
+    timeline.value = String(Math.min(duration, Number(state.preview_time)));
+    timeline.disabled = false;
+    queueFrame(); queueSubtitle();
+  }} catch (error) {{
+    if (version === metadataVersion) frameMessage.textContent = 'Lỗi xem trước: ' + error.message;
+  }}
+}}
+videoSelect.addEventListener('change', selectPreviewVideo);
+selectPreviewVideo();
 
 const demoBtn = document.getElementById('demo_btn');
 const demoPlayer = document.getElementById('demo_player');
@@ -606,19 +810,8 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self._send_json(200, {'log': list(job['log']), 'done': job['done'],
                                        'success': job.get('success'), 'stages': job['stages']})
-        elif self.path.startswith('/video-info'):
-            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            name = (query.get('name') or [''])[0]
-            video_path = (INPUT_DIR / name).resolve()
-            if not name or INPUT_DIR.resolve() not in video_path.parents or not video_path.is_file():
-                self._send_json(400, {'error': 'Video không hợp lệ'})
-                return
-            try:
-                width, height = probe_video_dimensions(video_path)
-            except Exception as exc:
-                self._send_json(500, {'error': str(exc)})
-                return
-            self._send_json(200, {'width': width, 'height': height})
+        elif urllib.parse.urlparse(self.path).path in ('/video-info', '/preview-frame', '/preview-subtitle'):
+            self._handle_preview()
         elif self.path.startswith('/voice-demo/'):
             name = urllib.parse.unquote(self.path[len('/voice-demo/'):])
             if name not in PRESET_VOICES:
@@ -656,6 +849,67 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_response(404)
             self.end_headers()
+
+    def _send_image(self, data, content_type, bounds=None):
+        self.send_response(200)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control', 'no-store')
+        if bounds is not None:
+            self.send_header('X-Subtitle-Bounds', json.dumps(bounds))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _handle_preview(self):
+        url = urllib.parse.urlparse(self.path)
+        query = urllib.parse.parse_qs(url.query, keep_blank_values=True)
+        def get(key, default=''):
+            return query.get(key, [default])[0]
+        try:
+            path = source_video(get('name'))
+            width, height, duration = probe_video_info(path)
+            if url.path == '/video-info':
+                self._send_json(200, {'width': width, 'height': height, 'duration': duration})
+                return
+            if url.path == '/preview-frame':
+                time = float(get('time', '0'))
+                if not math.isfinite(time) or not 0 <= time <= duration:
+                    raise ValueError('Thời điểm không hợp lệ')
+                # The duration marks the end, rather than the start of a decodable frame.
+                time = min(time, max(0, duration - .1))
+                result = subprocess.run(
+                    ['ffmpeg', '-v', 'error', '-noautorotate', '-ss', str(time), '-i', str(path),
+                     '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1'],
+                    capture_output=True, timeout=20)
+                if result.returncode or not result.stdout:
+                    raise RuntimeError('Không lấy được khung hình video')
+                self._send_image(result.stdout, 'image/jpeg')
+                return
+            position = float(get('position', '.91'))
+            scale = float(get('scale', '1'))
+            font = get('font', DEFAULT_FONT_KEY)
+            text = get('text').strip()
+            if (not math.isfinite(position) or not .1 <= position <= 1
+                    or not math.isfinite(scale) or not .5 <= scale <= 2
+                    or font not in FONT_CHOICES or not text or len(text) > 500):
+                raise ValueError('Tham số phụ đề mẫu không hợp lệ')
+            from translate_video import subtitle_image, SubtitlePlacementError
+            from PIL import Image
+            with tempfile.TemporaryDirectory(prefix='ttvideo-preview-') as directory:
+                target = Path(directory) / 'subtitle.png'
+                try:
+                    subtitle_image(text, width, height, target, round(height * position),
+                                   scale, FONT_CHOICES[font][1])
+                except (RuntimeError, SubtitlePlacementError) as exc:
+                    raise ValueError(str(exc)) from exc
+                with Image.open(target) as image:
+                    left, top, right, bottom = image.getbbox()
+                bounds = [left / width, top / height, right / width, bottom / height]
+                self._send_image(target.read_bytes(), 'image/png', bounds)
+        except (ValueError, OverflowError) as exc:
+            self._send_json(400, {'error': str(exc)})
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            self._send_json(500, {'error': str(exc)})
 
     def do_POST(self):
         if self.path == '/shutdown':

@@ -23,6 +23,16 @@ HF_HUB_CACHE="$PWD/.models/hf-voice" .venv-voice/bin/python translate_video.py i
 
 Không ghi đè file đã tồn tại. Bản ghi từng đoạn nguồn, bản dịch, thời gian phát và nhịp đọc được in ra stdout để đối chiếu. Khi thất bại, file tạm bị xóa và không công bố MP4 thành công. Phụ đề là chữ vàng đậm viết hoa; giọng Mai Anh dùng `atempo=1.6` so với waveform TTS gốc, nền gốc được hạ xuống 18%.
 
+## Chỉnh tham số bằng giao diện web
+
+```sh
+.venv-voice/bin/python webui.py
+```
+
+Mở `http://127.0.0.1:8787`, chọn video trong `inputs/`. Khung xem trước hiển thị ảnh thật; kéo thanh thời gian để kiểm tra nhiều cảnh. Kéo khối phụ đề mẫu lên xuống hoặc chỉnh thanh trượt để chọn vị trí cố định cho toàn video. Có thể sửa câu mẫu, chọn kiểu chữ và cỡ chữ; phụ đề mẫu dùng cùng bộ dựng chữ với video xuất nhưng không đưa nội dung mẫu vào bản dịch. Khi câu mẫu không vừa hai dòng hoặc vị trí không đủ vùng an toàn, giao diện sẽ báo lỗi.
+
+Giọng, tốc độ, âm lượng và thiết lập phụ đề được giữ riêng cho mỗi video trong phiên trang đang mở. Tải lại trang sẽ đặt lại mặc định. Khung xem trước chưa áp dụng cho xử lý hàng loạt; nghe thử giọng vẫn dùng mẫu có sẵn, chưa áp dụng tốc độ được chọn. Xem trước chỉ cần FFmpeg/ffprobe và Pillow, không chạy các model dịch hoặc giọng đọc.
+
 ## Chạy hàng loạt theo thư mục
 
 Truyền một thư mục thay vì một file để xử lý toàn bộ video hợp lệ (`.mp4 .mov .mkv .webm .avi .m4v`) bên trong:
