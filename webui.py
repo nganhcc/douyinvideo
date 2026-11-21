@@ -28,6 +28,19 @@ PRESET_VOICES = [
     'Ngọc Huyền', 'Adam', 'Mạnh Dũng', 'Minh Quân', 'Anh Khôi',
 ]
 
+FONTS_DIR = Path('/System/Library/Fonts/Supplemental')
+SYSTEM_FONTS_DIR = Path('/System/Library/Fonts')
+# key -> (nhãn hiển thị, đường dẫn font dùng khi render thật, font-family CSS để xem trước).
+# Chỉ gồm font đã kiểm tra có đủ glyph dấu tiếng Việt (ví dụ Arial Black/Impact/Trebuchet MS
+# Bold thiếu glyph ă/ơ/ư và các tổ hợp dấu nên bị lỗi hiển thị, không đưa vào đây).
+FONT_CHOICES = {
+    'verdana_bold': ('Verdana Bold (mặc định)', FONTS_DIR / 'Verdana Bold.ttf', 'Verdana, sans-serif'),
+    'arial_bold': ('Arial Bold', FONTS_DIR / 'Arial Bold.ttf', 'Arial, sans-serif'),
+    'tahoma_bold': ('Tahoma Bold', FONTS_DIR / 'Tahoma Bold.ttf', 'Tahoma, sans-serif'),
+    'avenir_next_bold': ('Avenir Next Bold', SYSTEM_FONTS_DIR / 'Avenir Next.ttc', '"Avenir Next", sans-serif'),
+}
+DEFAULT_FONT_KEY = 'verdana_bold'
+
 DEMO_TEXT = 'Xin chào, tôi là giọng đọc minh hoạ cho video của bạn.'
 VOICE_DEMO_DIR = ROOT / '.cache' / 'voice_demos'
 VOICE_DEMO_DIR.mkdir(parents=True, exist_ok=True)
@@ -72,6 +85,19 @@ def list_videos(directory):
     return sorted(p.name for p in directory.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS)
 
 
+def probe_video_dimensions(video_path):
+    result = subprocess.run(
+        ['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height',
+         '-of', 'json', str(video_path)],
+        capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or 'ffprobe lỗi')
+    streams = json.loads(result.stdout).get('streams') or []
+    if not streams:
+        raise RuntimeError('video không có luồng hình ảnh')
+    return int(streams[0]['width']), int(streams[0]['height'])
+
+
 def run_job(job_id, video_path, output_path, params):
     job = jobs[job_id]
     command = [sys.executable, str(ROOT / 'translate_video.py'), str(video_path),
@@ -80,7 +106,9 @@ def run_job(job_id, video_path, output_path, params):
                '--voice-speed', str(params['voice_speed']),
                '--voice-volume', str(params['voice_volume']),
                '--original-volume', str(params['original_volume']),
-               '--voice-name', params['voice_name']]
+               '--voice-name', params['voice_name'],
+               '--subtitle-font-scale', str(params['font_scale']),
+               '--subtitle-font', str(params['font_path'])]
     job['command'] = ' '.join(command)
     try:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -198,6 +226,17 @@ PAGE = """<!doctype html>
   .stage-running {{ color: #b8860b; }}
   .stage-done {{ color: #1a7f1a; }}
   .stage-failed {{ color: #c0262c; font-weight: 700; }}
+  .preview-wrap {{ display: flex; gap: 1rem; align-items: flex-start; margin-top: .6rem; }}
+  .preview-controls {{ flex: 1; min-width: 0; }}
+  .preview-stage {{ flex-shrink: 0; width: 220px; background: #0d0d0d; border-radius: 8px; padding: .5rem;
+                    display: flex; justify-content: center; }}
+  #preview_box {{ position: relative; width: 100%; aspect-ratio: 9 / 16; background: #222 url(data:image/svg+xml;utf8,
+                  <svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'><rect width='40' height='40' fill='%23222'/>
+                  <path d='M0 0L40 40M40 0L0 40' stroke='%23333' stroke-width='1'/></svg>) center/40px;
+                  border-radius: 4px; overflow: hidden; }}
+  #preview_sub {{ position: absolute; left: 50%; white-space: nowrap; color: #ffe100; font-weight: 900;
+                  text-shadow: -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000, 0 0 4px #000;
+                  text-transform: uppercase; pointer-events: none; }}
 </style>
 </head>
 <body>
@@ -225,12 +264,31 @@ PAGE = """<!doctype html>
     <span class="hint" id="demo_hint"></span>
   </label>
 
-  <label>Vị trí phụ đề (mép dưới, tỉ lệ chiều cao, 0-1)
-    <div class="row">
-      <input type="range" name="subtitle_position" id="subtitle_position" min="0.1" max="1" step="0.01" value="0.91">
-      <output for="subtitle_position" id="out_subtitle_position">0.91</output>
+  <div class="preview-wrap">
+    <div class="preview-controls">
+      <label>Vị trí phụ đề (mép dưới, tỉ lệ chiều cao, 0-1)
+        <div class="row">
+          <input type="range" name="subtitle_position" id="subtitle_position" min="0.1" max="1" step="0.01" value="0.91">
+          <output for="subtitle_position" id="out_subtitle_position">0.91</output>
+        </div>
+      </label>
+
+      <label>Cỡ chữ phụ đề (hệ số nhân, 0.5-2.0)
+        <div class="row">
+          <input type="range" name="font_scale" id="font_scale" min="0.5" max="2.0" step="0.05" value="1.0">
+          <output for="font_scale" id="out_font_scale">1.0</output>
+        </div>
+      </label>
+
+      <label>Kiểu chữ phụ đề
+        <select name="font_style" id="font_style">{font_style_options}</select>
+      </label>
+      <span class="hint">Khung bên cạnh minh hoạ đúng tỉ lệ khung hình video đã chọn; kéo thanh trượt hoặc đổi kiểu chữ để xem phụ đề demo di chuyển/thay đổi theo.</span>
     </div>
-  </label>
+    <div class="preview-stage">
+      <div id="preview_box"><div id="preview_sub">Phụ đề demo của bạn</div></div>
+    </div>
+  </div>
 
   <label>Tốc độ đọc giọng Việt (atempo, 0.5-2.0)
     <div class="row">
@@ -271,11 +329,52 @@ dịch, rồi tất cả qua lồng giọng...) để model chỉ cần nạp m�
 <pre id="batch_log"></pre>
 
 <script>
-for (const id of ['subtitle_position', 'voice_speed', 'voice_volume', 'original_volume']) {{
+for (const id of ['subtitle_position', 'font_scale', 'voice_speed', 'voice_volume', 'original_volume']) {{
   const input = document.getElementById(id);
   const out = document.getElementById('out_' + id);
   input.addEventListener('input', () => out.textContent = input.value);
 }}
+
+const FONT_CSS_FAMILIES = {font_css_families_json};
+const previewBox = document.getElementById('preview_box');
+const previewSub = document.getElementById('preview_sub');
+const subtitlePositionInput = document.getElementById('subtitle_position');
+const fontScaleInput = document.getElementById('font_scale');
+const fontStyleSelect = document.getElementById('font_style');
+const videoSelect = document.getElementById('video');
+
+function updatePreviewLayout() {{
+  const boxHeight = previewBox.getBoundingClientRect().height;
+  const position = parseFloat(subtitlePositionInput.value) || 0;
+  const scale = parseFloat(fontScaleInput.value) || 1;
+  const baseSize = Math.max(16, Math.round(boxHeight * .045));
+  const fontSize = Math.max(6, Math.round(baseSize / 2 * scale));
+  previewSub.style.top = (position * 100) + '%';
+  previewSub.style.transform = 'translate(-50%, -100%)';
+  previewSub.style.fontSize = fontSize + 'px';
+  previewSub.style.fontFamily = FONT_CSS_FAMILIES[fontStyleSelect.value] || 'Arial, sans-serif';
+}}
+
+async function updatePreviewAspect() {{
+  const name = videoSelect.value;
+  previewBox.style.aspectRatio = '9 / 16';
+  if (!name) {{ updatePreviewLayout(); return; }}
+  try {{
+    const res = await fetch('/video-info?name=' + encodeURIComponent(name));
+    if (res.ok) {{
+      const info = await res.json();
+      if (info.width && info.height) previewBox.style.aspectRatio = info.width + ' / ' + info.height;
+    }}
+  }} catch (err) {{}}
+  updatePreviewLayout();
+}}
+
+subtitlePositionInput.addEventListener('input', updatePreviewLayout);
+fontScaleInput.addEventListener('input', updatePreviewLayout);
+fontStyleSelect.addEventListener('change', updatePreviewLayout);
+videoSelect.addEventListener('change', updatePreviewAspect);
+window.addEventListener('resize', updatePreviewLayout);
+updatePreviewAspect();
 
 const demoBtn = document.getElementById('demo_btn');
 const demoPlayer = document.getElementById('demo_player');
@@ -450,6 +549,10 @@ def render_page():
     voice_options = ''.join(
         f'<option value="{html.escape(v)}"{" selected" if v == "Mai Anh" else ""}>{html.escape(v)}</option>'
         for v in PRESET_VOICES)
+    font_style_options = ''.join(
+        f'<option value="{key}"{" selected" if key == DEFAULT_FONT_KEY else ""}>{html.escape(label)}</option>'
+        for key, (label, _path, _css) in FONT_CHOICES.items())
+    font_css_families = {key: css for key, (_label, _path, css) in FONT_CHOICES.items()}
     if videos:
         batch_items = ''.join(f'''<div class="batch-item" data-video="{html.escape(v)}">
   <label class="row"><input type="checkbox" class="batch-check"> {html.escape(v)}</label>
@@ -464,7 +567,8 @@ def render_page():
     else:
         batch_items = '<p class="hint">(không có video nào trong inputs/)</p>'
     return PAGE.format(video_options=options, voice_options=voice_options, batch_items=batch_items,
-                        stage_order_json=json.dumps(STAGE_ORDER))
+                        stage_order_json=json.dumps(STAGE_ORDER), font_style_options=font_style_options,
+                        font_css_families_json=json.dumps(font_css_families))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -502,6 +606,19 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self._send_json(200, {'log': list(job['log']), 'done': job['done'],
                                        'success': job.get('success'), 'stages': job['stages']})
+        elif self.path.startswith('/video-info'):
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            name = (query.get('name') or [''])[0]
+            video_path = (INPUT_DIR / name).resolve()
+            if not name or INPUT_DIR.resolve() not in video_path.parents or not video_path.is_file():
+                self._send_json(400, {'error': 'Video không hợp lệ'})
+                return
+            try:
+                width, height = probe_video_dimensions(video_path)
+            except Exception as exc:
+                self._send_json(500, {'error': str(exc)})
+                return
+            self._send_json(200, {'width': width, 'height': height})
         elif self.path.startswith('/voice-demo/'):
             name = urllib.parse.unquote(self.path[len('/voice-demo/'):])
             if name not in PRESET_VOICES:
@@ -585,6 +702,10 @@ class Handler(BaseHTTPRequestHandler):
         if voice_name not in PRESET_VOICES:
             self._send_json(400, {'error': 'Giọng đọc không hợp lệ'})
             return
+        font_style = form_get('font_style', DEFAULT_FONT_KEY)
+        if font_style not in FONT_CHOICES:
+            self._send_json(400, {'error': 'Kiểu chữ không hợp lệ'})
+            return
         try:
             params = {
                 'subtitle_position': float(form_get('subtitle_position', '0.91')),
@@ -592,6 +713,8 @@ class Handler(BaseHTTPRequestHandler):
                 'voice_volume': float(form_get('voice_volume', '0.75')),
                 'original_volume': float(form_get('original_volume', '0.18')),
                 'voice_name': voice_name,
+                'font_scale': float(form_get('font_scale', '1.0')),
+                'font_path': FONT_CHOICES[font_style][1],
             }
         except ValueError:
             self._send_json(400, {'error': 'Tham số không hợp lệ'})

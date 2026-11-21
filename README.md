@@ -9,9 +9,9 @@ Vị trí hiển thị phụ đề Việt là **cố định, do người dùng 
 ## Chuẩn bị
 
 - FFmpeg/ffprobe có `libx264`, `aac`, filter `overlay`, `atempo`, `amix`, `alimiter`; `whisper-cli` của whisper.cpp và model `ggml-large-v3-turbo.bin` tại `.models/whisper/`, hoặc đặt `TTVIDEO_WHISPER_MODEL` tới model đó.
-- Ollama chạy trên máy tại `127.0.0.1:11434`, tải sẵn `qwen3:8b`. Lệnh chỉ gửi yêu cầu tới loopback, không tự gọi cloud. Có thể đổi cổng loopback qua `TTVIDEO_OLLAMA_PORT`.
+- Ollama chạy trên máy tại `127.0.0.1:11434`, tải sẵn `qwen3:8b` (mặc định; đổi model qua `TTVIDEO_OLLAMA_MODEL`, ví dụ `qwen3:4b` nếu máy yếu — nhưng model nhỏ hơn không hẳn đã nhanh hơn, cân nhắc đo thử trước khi đổi). Lệnh chỉ gửi yêu cầu tới loopback, không tự gọi cloud. Có thể đổi cổng loopback qua `TTVIDEO_OLLAMA_PORT`.
 - (Tùy chọn) `translation_style.json` ở repo root để chỉnh xưng hô, thuật ngữ cố định và ví dụ dịch mẫu; xem [Dịch tự nhiên hơn](#dịch-tự-nhiên-hơn).
-- Python với `vieneu==3.7.1`, NumPy và Pillow. Chuẩn bị sẵn VieNeu-TTS v3 Turbo ONNX CPU FP32 và codec vào cache materialize `.models/hf-voice`, hoặc trỏ `HF_HUB_CACHE` tới cache tương đương. Chi tiết revision và tránh symlink: [mẫu giọng Mai Anh](outputs/voice-tests/mai-anh/README.md). Cần font Arial Bold của macOS hoặc đặt `TTVIDEO_FONT` tới font TrueType hỗ trợ tiếng Việt.
+- Python với `vieneu==3.7.1`, NumPy và Pillow. Chuẩn bị sẵn VieNeu-TTS v3 Turbo ONNX CPU FP32 và codec vào cache materialize `.models/hf-voice`, hoặc trỏ `HF_HUB_CACHE` tới cache tương đương. Chi tiết revision và tránh symlink: [mẫu giọng Mai Anh](outputs/voice-tests/mai-anh/README.md). Cần font Verdana Bold của macOS hoặc đặt `TTVIDEO_FONT` tới font TrueType hỗ trợ đầy đủ dấu tiếng Việt (Arial Black/Impact/Trebuchet MS Bold thiếu glyph dấu, không dùng được).
 
 ## Chạy một video
 
@@ -54,7 +54,7 @@ Mỗi job cần `video`; các trường còn lại (`output`, `subtitle_position
 
 ## Dịch tự nhiên hơn
 
-Bản dịch chạy 2 lượt gọi `qwen3:8b` cho mỗi đoạn: lượt dịch (giữ đúng nghĩa, số liệu) rồi lượt biên tập lại cho câu văn tự nhiên như người Việt bản ngữ viết, không đổi nghĩa. Cả hai lượt đều thấy toàn bộ lời thoại tiếng Trung gốc của video và các câu Việt đã xử lý ở phần trước, để xưng hô/thuật ngữ nhất quán xuyên video thay vì chỉ dựa vào vài câu lân cận.
+Bản dịch chạy 2 lượt gọi model Qwen3 (`TTVIDEO_OLLAMA_MODEL`, mặc định `qwen3:8b`) cho mỗi đoạn: lượt dịch (giữ đúng nghĩa, số liệu) rồi lượt biên tập lại cho câu văn tự nhiên như người Việt bản ngữ viết, không đổi nghĩa. Cả hai lượt đều thấy toàn bộ lời thoại tiếng Trung gốc của video và các câu Việt đã xử lý ở phần trước, để xưng hô/thuật ngữ nhất quán xuyên video thay vì chỉ dựa vào vài câu lân cận.
 
 Sửa `translation_style.json` ở repo root để:
 - `address_terms`: câu mô tả xưng hô cố định, ví dụ `"Người dẫn xưng 'mình', gọi người xem là 'bạn'."` — để trống nếu muốn model tự quyết.
@@ -67,6 +67,7 @@ Biến môi trường điều chỉnh tốc độ/chất lượng dịch (mặc 
 - `TTVIDEO_TRANSLATION_EDIT_PASS=0`: tắt lượt biên tập thứ hai, chỉ còn 1 lượt gọi model mỗi đoạn — nhanh hơn, phù hợp khi debug hoặc chạy thử nhanh.
 - `TTVIDEO_OLLAMA_THINK=0`: tắt chế độ suy luận (thinking) của Qwen3 — nhanh hơn đáng kể nhưng câu dịch có thể kém mượt hơn.
 - `TTVIDEO_OLLAMA_NUM_CTX`: ghi đè kích thước ngữ cảnh gửi tới Ollama (mặc định ước lượng theo độ dài transcript, trần 32768); tăng nếu video dài bị cắt ngữ cảnh.
+- `TTVIDEO_OLLAMA_MODEL`: đổi model Qwen3 dùng để dịch (mặc định `qwen3:8b`).
 
 ## Kiểm thử tự động
 

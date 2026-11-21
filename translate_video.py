@@ -149,11 +149,16 @@ def _num_ctx(content):
     return max(4096, min(32768, len(content) // 2))
 
 
+def ollama_model_name():
+    return os.environ.get('TTVIDEO_OLLAMA_MODEL', 'qwen3:8b')
+
+
 def _call_batch(system_prompt, few_shot, content, offset, stop, target_ids, segments, label):
     # IDs bind every translation to its source so batches can be reshuffled or split freely.
     port = int(os.environ.get('TTVIDEO_OLLAMA_PORT', '11434'))
     think = os.environ.get('TTVIDEO_OLLAMA_THINK', '1') != '0'
-    payload = {'model': 'qwen3:8b', 'stream': False, 'think': think,
+    model_name = ollama_model_name()
+    payload = {'model': model_name, 'stream': False, 'think': think,
         'messages': [{'role': 'system', 'content': system_prompt}, *few_shot,
                      {'role': 'user', 'content': content}],
         'options': {'temperature': 0, 'num_ctx': _num_ctx(content)}}
@@ -197,13 +202,13 @@ def _call_batch(system_prompt, few_shot, content, offset, stop, target_ids, segm
             if permanent:
                 start = segments[offset]['offsets']['from'] / 1000
                 end = segments[stop - 1]['offsets']['to'] / 1000
-                raise RuntimeError(f'{label} Qwen3-8B local {start:.2f}\u2013{end:.2f}s: {error}') from exc
+                raise RuntimeError(f'{label} {model_name} local {start:.2f}\u2013{end:.2f}s: {error}') from exc
             if attempt == 2 and stop - offset > 1:
                 raise _NeedSplit() from exc
             if attempt == 2:
                 start = segments[offset]['offsets']['from'] / 1000
                 end = segments[stop - 1]['offsets']['to'] / 1000
-                raise RuntimeError(f'{label} Qwen3-8B local {start:.2f}\u2013{end:.2f}s: {error}') from exc
+                raise RuntimeError(f'{label} {model_name} local {start:.2f}\u2013{end:.2f}s: {error}') from exc
     raise AssertionError('unreachable')
 
 
@@ -372,20 +377,20 @@ for line in sys.stdin:
         self._kill()
 
 
-def subtitle_font_size(height):
-    return max(1, round(max(16, round(height * .045)) / 2))
+def subtitle_font_size(height, font_scale=1.0):
+    return max(1, round(max(16, round(height * .045)) / 2 * font_scale))
 
 
 class SubtitlePlacementError(RuntimeError):
     """The complete outlined block cannot fit above the chosen position."""
 
 
-def subtitle_image(text, width, height, output, bottom):
+def subtitle_image(text, width, height, output, bottom, font_scale=1.0, font_path=None):
     """bottom: toa do pixel Y co dinh (tu config nguoi dung) cho mep duoi khoi
     phu de Viet; khong con suy ra tu vi tri phu de Trung quan sat qua OCR."""
     from PIL import Image, ImageDraw, ImageFont
-    font_path = os.environ.get('TTVIDEO_FONT', '/System/Library/Fonts/Supplemental/Arial Bold.ttf')
-    font = ImageFont.truetype(font_path, subtitle_font_size(height))
+    font_path = font_path or os.environ.get('TTVIDEO_FONT', '/System/Library/Fonts/Supplemental/Verdana Bold.ttf')
+    font = ImageFont.truetype(font_path, subtitle_font_size(height, font_scale))
     image = Image.new('RGBA', (width, height))
     draw = ImageDraw.Draw(image)
     max_width = width * .88
@@ -435,7 +440,7 @@ def subtitle_image(text, width, height, output, bottom):
     image.save(output)
 
 
-def subtitle_chunks(text, width, height, temp, index, bottom):
+def subtitle_chunks(text, width, height, temp, index, bottom, font_scale=1.0, font_path=None):
     # Balance short displays (e.g. 9 syllables -> 3/3/3), without changing speech.
     chunks = []
     remaining = text.split()
@@ -445,7 +450,7 @@ def subtitle_chunks(text, width, height, temp, index, bottom):
         while True:
             candidate = ' '.join(remaining[:count])
             try:
-                subtitle_image(candidate, width, height, candidate_path, bottom)
+                subtitle_image(candidate, width, height, candidate_path, bottom, font_scale, font_path)
             except RuntimeError as exc:
                 if str(exc) != 'Phụ đề không vừa hai dòng' or count == 1:
                     raise
@@ -516,7 +521,7 @@ class Job:
     for the whole batch), so the per-video state has to survive between
     those stage calls instead of living on a call stack.
     """
-    def __init__(self, video, output, subtitle_position, voice_speed=1.3, voice_volume=0.75, original_volume=0.18, voice_name='Mai Anh'):
+    def __init__(self, video, output, subtitle_position, voice_speed=1.3, voice_volume=0.75, original_volume=0.18, voice_name='Mai Anh', font_scale=1.0, font_path=None):
         self.video = video
         self.output = output
         self.subtitle_position = subtitle_position
@@ -524,6 +529,8 @@ class Job:
         self.voice_volume = voice_volume
         self.original_volume = original_volume
         self.voice_name = voice_name
+        self.font_scale = font_scale
+        self.font_path = font_path
         self.timing = PipelineTiming(video.name)
         self.temp = None
         self.duration = None
@@ -580,7 +587,7 @@ def check_environment_once(model):
     for name in ('overlay', 'atempo', 'amix', 'alimiter', 'adelay', 'volume'):
         if not re.search(r'^\s*[A-Z.]{2,3}\s+' + re.escape(name) + r'\s', filters, re.MULTILINE):
             raise RuntimeError(f'Thiếu filter FFmpeg {name}; cài FFmpeg theo README')
-    font = Path(os.environ.get('TTVIDEO_FONT', '/System/Library/Fonts/Supplemental/Arial Bold.ttf'))
+    font = Path(os.environ.get('TTVIDEO_FONT', '/System/Library/Fonts/Supplemental/Verdana Bold.ttf'))
     if not font.is_file():
         raise RuntimeError(f'Thiếu font phụ đề: {font}; đặt TTVIDEO_FONT tới font TrueType hỗ trợ tiếng Việt')
     os.environ['HF_HUB_OFFLINE'] = '1'
@@ -613,14 +620,15 @@ def check_ollama_once():
     voice checks above — the old per-video order checked the voice before
     ever touching Ollama, and some tests rely on that (a voice failure must
     be reported even with no Ollama server reachable at all)."""
+    model_name = ollama_model_name()
     try:
         port = int(os.environ.get('TTVIDEO_OLLAMA_PORT', '11434'))
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f'http://127.0.0.1:{port}/api/tags', timeout=5) as response:
             tags = json.load(response)
-        if not any(item.get('name') == 'qwen3:8b' or item.get('model') == 'qwen3:8b' for item in tags['models']):
-            raise ValueError('không có qwen3:8b')
+        if not any(item.get('name') == model_name or item.get('model') == model_name for item in tags['models']):
+            raise ValueError(f'không có {model_name}')
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise RuntimeError(f'Thiếu Ollama hoặc model qwen3:8b local: {exc}; chuẩn bị model và chạy Ollama trên localhost theo README') from exc
+        raise RuntimeError(f'Thiếu Ollama hoặc model {model_name} local: {exc}; chuẩn bị model và chạy Ollama trên localhost theo README') from exc
 
 
 def asr_job(job, model):
@@ -693,7 +701,7 @@ def tts_job(job, tts_worker):
             # Keep one continuous voice per translated utterance, independent of
             # the much shorter display chunks.
             try:
-                chunks = subtitle_chunks(vietnamese, int(visual['width']), int(visual['height']), temp, index, subtitle_bottom)
+                chunks = subtitle_chunks(vietnamese, int(visual['width']), int(visual['height']), temp, index, subtitle_bottom, job.font_scale, job.font_path)
             except RuntimeError as exc:
                 raise RuntimeError(f'Phụ đề {source_start:.2f}–{source_end:.2f}s: {exc}') from exc
             # A fresh synthesis can have a different duration. Retry the whole
@@ -716,7 +724,7 @@ def tts_job(job, tts_worker):
             for number, chunk in enumerate(chunks):
                 cue_start, cue_end = start + boundaries[number], start + boundaries[number + 1]
                 caption = temp / f'caption-{index}-{number}.png'
-                subtitle_image(chunk, int(visual['width']), int(visual['height']), caption, subtitle_bottom)
+                subtitle_image(chunk, int(visual['width']), int(visual['height']), caption, subtitle_bottom, job.font_scale, job.font_path)
                 cues.append((caption, cue_start, cue_end))
             clips.append((voice, cues, start, end))
             previous_end = end
@@ -841,8 +849,8 @@ def run_batch_jobs(jobs, model):
 VIDEO_EXTENSIONS = {'.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'}
 
 
-def run_single(video, output, model, subtitle_position, voice_speed=1.3, voice_volume=0.75, original_volume=0.18, voice_name='Mai Anh'):
-    job = Job(video, output, subtitle_position, voice_speed, voice_volume, original_volume, voice_name)
+def run_single(video, output, model, subtitle_position, voice_speed=1.3, voice_volume=0.75, original_volume=0.18, voice_name='Mai Anh', font_scale=1.0, font_path=None):
+    job = Job(video, output, subtitle_position, voice_speed, voice_volume, original_volume, voice_name, font_scale, font_path)
     run_batch_jobs([job], model)
     if job.failed:
         return 1
@@ -850,7 +858,7 @@ def run_single(video, output, model, subtitle_position, voice_speed=1.3, voice_v
     return 0
 
 
-def run_batch(input_dir, output_dir, model, subtitle_position, voice_speed=1.3, voice_volume=0.75, original_volume=0.18, voice_name='Mai Anh'):
+def run_batch(input_dir, output_dir, model, subtitle_position, voice_speed=1.3, voice_volume=0.75, original_volume=0.18, voice_name='Mai Anh', font_scale=1.0, font_path=None):
     output_dir.mkdir(parents=True, exist_ok=True)
     videos = sorted(p for p in input_dir.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS)
     if not videos:
@@ -863,7 +871,7 @@ def run_batch(input_dir, output_dir, model, subtitle_position, voice_speed=1.3, 
             print(f'Bỏ qua {video.name}: đầu ra đã tồn tại hoặc trùng đầu vào ({output})', file=sys.stderr)
             skipped.append(video.name)
             continue
-        jobs.append(Job(video, output, subtitle_position, voice_speed, voice_volume, original_volume, voice_name))
+        jobs.append(Job(video, output, subtitle_position, voice_speed, voice_volume, original_volume, voice_name, font_scale, font_path))
     if jobs:
         run_batch_jobs(jobs, model)
     ok = sum(1 for job in jobs if not job.failed)
@@ -874,7 +882,7 @@ def run_batch(input_dir, output_dir, model, subtitle_position, voice_speed=1.3, 
     return 1 if failed else 0
 
 
-def run_jobs_manifest(manifest_path, output_dir, model, subtitle_position, voice_speed=1.3, voice_volume=0.75, original_volume=0.18, voice_name='Mai Anh'):
+def run_jobs_manifest(manifest_path, output_dir, model, subtitle_position, voice_speed=1.3, voice_volume=0.75, original_volume=0.18, voice_name='Mai Anh', font_scale=1.0, font_path=None):
     """Batch mode where each video gets its own parameters, read from a JSON
     manifest: [{"video": "...", "output": "...", "voice_name": "...", ...}].
     Fields left out of an entry fall back to the CLI defaults above. This is
@@ -913,7 +921,9 @@ def run_jobs_manifest(manifest_path, output_dir, model, subtitle_position, voice
                          entry.get('voice_speed', voice_speed),
                          entry.get('voice_volume', voice_volume),
                          entry.get('original_volume', original_volume),
-                         entry.get('voice_name', voice_name)))
+                         entry.get('voice_name', voice_name),
+                         entry.get('font_scale', font_scale),
+                         entry.get('font_path', font_path)))
     if jobs:
         run_batch_jobs(jobs, model)
     ok = sum(1 for job in jobs if not job.failed)
@@ -935,8 +945,9 @@ def main():
     parser.add_argument('--jobs-manifest', type=Path,
                          help='File JSON mô tả nhiều video để xử lý hàng loạt, mỗi video có thể có tham số riêng: '
                               '[{"video": "...", "output": "...", "subtitle_position": ..., "voice_speed": ..., '
-                              '"voice_volume": ..., "original_volume": ..., "voice_name": "..."}, ...]. Tham số '
-                              'thiếu ở một video sẽ lấy giá trị từ các cờ --subtitle-position/--voice-speed/... dưới đây.')
+                              '"voice_volume": ..., "original_volume": ..., "voice_name": "...", "font_scale": ..., '
+                              '"font_path": "..."}, ...]. Tham số thiếu ở một video sẽ lấy giá trị từ các cờ '
+                              '--subtitle-position/--voice-speed/... dưới đây.')
     parser.add_argument('--output-dir', type=Path,
                          help='Thư mục đầu ra cho các job trong --jobs-manifest không tự chỉ định "output"; '
                               'mặc định cùng thư mục video đầu vào của từng job, hậu tố "-vi.mp4"')
@@ -952,9 +963,20 @@ def main():
                          help='Âm lượng giọng gốc (tiếng Trung) khi hoà trộn, 0-1. Mặc định 0.18')
     parser.add_argument('--voice-name', default='Mai Anh', choices=PRESET_VOICES,
                          help='Giọng đọc tiếng Việt (preset VieNeu). Mặc định Mai Anh')
+    parser.add_argument('--subtitle-font-scale', type=float, default=1.0,
+                         help='Hệ số nhân lên cỡ chữ phụ đề Việt (tính từ chiều cao khung hình), 0.5-2.0. Mặc định 1.0')
+    parser.add_argument('--subtitle-font', type=Path,
+                         help='File TrueType cho phụ đề Việt; mặc định lấy từ biến môi trường TTVIDEO_FONT '
+                              'hoặc Arial Black của macOS')
     args = parser.parse_args()
     if not math.isfinite(args.subtitle_position) or not 0 < args.subtitle_position <= 1:
         print('Lỗi: --subtitle-position phải lớn hơn 0 và không quá 1', file=sys.stderr)
+        return 1
+    if not math.isfinite(args.subtitle_font_scale) or not 0.5 <= args.subtitle_font_scale <= 2.0:
+        print('Lỗi: --subtitle-font-scale phải trong khoảng 0.5-2.0', file=sys.stderr)
+        return 1
+    if args.subtitle_font is not None and not args.subtitle_font.is_file():
+        print('Lỗi: không tìm thấy --subtitle-font', file=sys.stderr)
         return 1
     if not math.isfinite(args.voice_speed) or not 0.5 <= args.voice_speed <= 2.0:
         print('Lỗi: --voice-speed phải trong khoảng 0.5-2.0', file=sys.stderr)
@@ -972,7 +994,8 @@ def main():
             return 1
         output_dir = args.output_dir.resolve() if args.output_dir else None
         return run_jobs_manifest(args.jobs_manifest.resolve(), output_dir, model,
-                                  args.subtitle_position, args.voice_speed, args.voice_volume, args.original_volume, args.voice_name)
+                                  args.subtitle_position, args.voice_speed, args.voice_volume, args.original_volume, args.voice_name,
+                                  args.subtitle_font_scale, str(args.subtitle_font) if args.subtitle_font else None)
     if args.video is None:
         print('Lỗi: thiếu video, thư mục đầu vào hoặc --jobs-manifest', file=sys.stderr)
         return 1
@@ -982,12 +1005,14 @@ def main():
         return 1
     if video.is_dir():
         output_dir = (args.output or video.with_name(video.name + '-outputs')).resolve()
-        return run_batch(video, output_dir, model, args.subtitle_position, args.voice_speed, args.voice_volume, args.original_volume, args.voice_name)
+        return run_batch(video, output_dir, model, args.subtitle_position, args.voice_speed, args.voice_volume, args.original_volume, args.voice_name,
+                          args.subtitle_font_scale, str(args.subtitle_font) if args.subtitle_font else None)
     output = (args.output or video.with_name(video.stem + '-vi.mp4')).resolve()
     if video == output or output.exists():
         print('Lỗi: đầu ra đã tồn tại hoặc trùng đầu vào', file=sys.stderr)
         return 1
-    return run_single(video, output, model, args.subtitle_position, args.voice_speed, args.voice_volume, args.original_volume, args.voice_name)
+    return run_single(video, output, model, args.subtitle_position, args.voice_speed, args.voice_volume, args.original_volume, args.voice_name,
+                       args.subtitle_font_scale, str(args.subtitle_font) if args.subtitle_font else None)
 
 
 if __name__ == '__main__':
