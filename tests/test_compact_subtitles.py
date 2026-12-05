@@ -1,7 +1,9 @@
 import math
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -76,3 +78,28 @@ class CompactSubtitleTests(unittest.TestCase):
         self.assertEqual(boundaries[0], 0.0)
         self.assertEqual(boundaries[-1], 9.0)
         self.assertTrue(all(a < b for a, b in zip(boundaries, boundaries[1:])))
+
+    def test_subtitle_stream_switches_at_the_cue_boundaries_and_clears_gaps(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as directory:
+            temp = Path(directory)
+            first, second = temp / 'first.png', temp / 'second.png'
+            Image.new('RGBA', (32, 32), 'white').save(first)
+            Image.new('RGBA', (32, 32), 'gray').save(second)
+            # Fractional transitions around frame times must not be rounded
+            # to the PNG demuxer's default 25 fps clock.
+            cues = [(first, .101, .25), (second, .25, .349), (first, .401, .499)]
+            job = SimpleNamespace(temp=temp, visual={'width': 32, 'height': 32},
+                                  duration=.6, clips=[(None, cues, 0, .6)])
+            manifest = video.write_subtitle_timeline(job)
+            frames = subprocess.check_output([
+                'ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=32x32:r=20:d=0.6',
+                '-f', 'concat', '-safe', '0', '-i', str(manifest),
+                '-filter_complex', '[0:v][1:v]overlay=0:0', '-pix_fmt', 'yuv420p',
+                '-f', 'rawvideo', '-',
+            ])
+            luminance = list(frames[::32 * 32 * 3 // 2])
+            black, white, gray = 16, 235, 126
+            self.assertEqual(luminance, [black, black, black, white, white, gray,
+                                         gray, black, black, white, black, black])

@@ -7,6 +7,9 @@ Các thuật ngữ dùng khi thảo luận việc chuyển lời thoại và ph�
 **Lời thoại gốc**:
 Lời nói tiếng Trung nghe được trong video, bao gồm lời dẫn và hội thoại.
 
+**Bản dịch web**:
+Bản tiếng Việt theo từng đoạn **lời thoại gốc**, do mô hình dịch trên web trả về và được người dùng đưa vào pipeline để tạo **giọng đọc Việt** và **phụ đề Việt**.
+
 **Phụ đề gốc**:
 Chữ tiếng Trung xuất hiện theo thời gian để thể hiện lời thoại trong video.
 

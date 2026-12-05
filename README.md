@@ -1,8 +1,8 @@
 # Dịch video Trung–Việt
 
-CLI nhận một clip tiếng Trung rõ lời (hoặc một thư mục chứa nhiều clip), nhận dạng giọng nói local, dịch sang tiếng Việt, tổng hợp giọng đọc Mai Anh ở nhịp 1,6× và burn phụ đề Việt vào video. Toàn bộ chạy local sau khi đã chuẩn bị model; không gửi video ra ngoài.
+CLI nhận một clip tiếng Trung rõ lời (hoặc một thư mục chứa nhiều clip), nhận dạng giọng nói local, dịch sang tiếng Việt, tổng hợp giọng đọc Mai Anh ở nhịp 1,5× và burn phụ đề Việt vào video. Toàn bộ chạy local sau khi đã chuẩn bị model; không gửi video ra ngoài.
 
-Các đoạn được dịch theo batch nhỏ (3 câu) nhưng với ngữ cảnh là toàn bộ lời thoại tiếng Trung gốc của video cộng các câu Việt đã dịch ở phần trước, để xưng hô và thuật ngữ nhất quán xuyên suốt video; đọc tuần tự, nếu độ trễ một đoạn vượt 1,5 giây hoặc câu cuối không vừa, lệnh dừng và báo khoảng thời gian nguồn thay vì cắt lời hay chồng câu. Sau khi dịch đúng nghĩa, mặc định có thêm một lượt biên tập lại cho câu văn tự nhiên hơn (tắt được qua `TTVIDEO_TRANSLATION_EDIT_PASS=0`); xem [Dịch tự nhiên hơn](#dịch-tự-nhiên-hơn) bên dưới. Giọng Việt được tạo liền từng câu dịch; phần chữ chia riêng thành các lượt tối đa bốn tiếng theo khoảng trắng, ưu tiên ba đến bốn tiếng. Câu có nhiều lượt chữ được chia thời lượng giọng đọc theo tỉ lệ số tiếng mỗi lượt (không nhận dạng lại giọng Việt), nên các lượt hiện nối tiếp mà không cần bước Whisper thứ hai. Bản này cũng dừng nếu lời đọc không vừa video hoặc phụ đề không vừa hai dòng.
+Các đoạn được dịch theo batch nhỏ (3 câu) nhưng với ngữ cảnh là toàn bộ lời thoại tiếng Trung gốc của video cộng các câu Việt đã dịch ở phần trước, để xưng hô và thuật ngữ nhất quán xuyên suốt video; đọc tuần tự, giữ độ trễ mỗi đoạn trong 1,5 giây và kết thúc lời đọc trong thời lượng video. Sau khi dịch đúng nghĩa, mặc định có thêm một lượt biên tập lại cho câu văn tự nhiên hơn (tắt được qua `TTVIDEO_TRANSLATION_EDIT_PASS=0`); xem [Dịch tự nhiên hơn](#dịch-tự-nhiên-hơn) bên dưới. Giọng Việt được tạo liền từng câu dịch; phần chữ chia riêng thành các lượt tối đa bốn tiếng theo khoảng trắng, ưu tiên ba đến bốn tiếng. Câu có nhiều lượt chữ được chia thời lượng giọng đọc theo tỉ lệ số tiếng mỗi lượt (không nhận dạng lại giọng Việt), nên các lượt hiện nối tiếp mà không cần bước Whisper thứ hai. Phụ đề phải vừa trong hai dòng.
 
 Vị trí hiển thị phụ đề Việt là **cố định, do người dùng chọn trước** qua `--subtitle-position` (xem bên dưới) — không còn dò vị trí phụ đề Trung bằng OCR.
 
@@ -21,7 +21,13 @@ HF_HUB_CACHE="$PWD/.models/hf-voice" .venv-voice/bin/python translate_video.py i
 
 `--subtitle-position` là tỉ lệ 0–1 tính từ đỉnh khung hình xuống mép dưới khối phụ đề Việt (mặc định `0.91`, tức gần đáy khung hình). Vì phụ đề Trung trong video nguồn thường nằm ở vị trí cố định, hãy xem thử một frame có phụ đề Trung, ước lượng tỉ lệ chiều cao của mép trên phụ đề đó, rồi chọn một giá trị hơi thấp hơn (để phụ đề Việt nằm ngay trên, không che chữ Trung). Cùng một giá trị có thể dùng lại cho các video có layout giống nhau.
 
-Không ghi đè file đã tồn tại. Bản ghi từng đoạn nguồn, bản dịch, thời gian phát và nhịp đọc được in ra stdout để đối chiếu. Khi thất bại, file tạm bị xóa và không công bố MP4 thành công. Phụ đề là chữ vàng đậm viết hoa; giọng Mai Anh dùng `atempo=1.6` so với waveform TTS gốc, nền gốc được hạ xuống 18%.
+Chọn màu chữ qua `--subtitle-color '#FFFF00'`, màu nền qua `--subtitle-background-color '#000000'` (mã HEX `#RRGGBB`). Nền mặc định bật, là hộp chữ nhật đặc ôm toàn bộ khối chữ với khoảng đệm nhỏ. Dùng `--no-subtitle-background` để tắt nền, `--subtitle-background` để bật lại; viền chữ vẫn đen. Các cờ này dùng được cho cả một video và một thư mục. Tốc độ giọng mặc định `--voice-speed 1.5`, có thể chỉnh trong khoảng 0.5–2.0.
+
+Khi xử lý một video, nếu một câu bị lỗi ở lượt biên tập sau khi thử lại với JSON schema và tách nhóm, CLI dùng bản dịch lượt đầu đã kiểm tra cho câu đó và ghi cảnh báo. Nếu thiếu bản dịch lượt đầu hợp lệ, CLI báo lỗi ở đoạn tương ứng.
+
+Khi giọng đọc quá dài, CLI tận dụng khoảng trống và có thể tăng nhịp riêng câu bị vướng tối đa 10%, với trần 2,0×. Dùng `--lock-voice-speed` để khóa nhịp đã chọn, hoặc chọn **Khóa nhịp đọc** trên Web UI. Nếu giọng vẫn dài, CLI thử diễn đạt gọn hơn cho câu vướng rồi tạo lại giọng và phụ đề. Khi vẫn thiếu thời gian, thông báo cho biết câu bị vướng và số giây còn thiếu.
+
+Không ghi đè file đã tồn tại. Bản ghi từng đoạn nguồn, bản dịch, thời gian phát và nhịp đọc được in ra stdout để đối chiếu. Khi thất bại, file tạm bị xóa và không công bố MP4 thành công. Phụ đề mặc định là chữ vàng đậm viết hoa, viền đen trên hộp nền đen; giọng Mai Anh dùng `atempo=1.5` so với waveform TTS gốc, nền gốc được hạ xuống 18%.
 
 ## Chỉnh tham số bằng giao diện web
 
@@ -29,9 +35,13 @@ Không ghi đè file đã tồn tại. Bản ghi từng đoạn nguồn, bản d
 .venv-voice/bin/python webui.py
 ```
 
-Mở `http://127.0.0.1:8787`, chọn video trong `inputs/`. Khung xem trước hiển thị ảnh thật; kéo thanh thời gian để kiểm tra nhiều cảnh. Kéo khối phụ đề mẫu lên xuống hoặc chỉnh thanh trượt để chọn vị trí cố định cho toàn video. Có thể sửa câu mẫu, chọn kiểu chữ và cỡ chữ; phụ đề mẫu dùng cùng bộ dựng chữ với video xuất nhưng không đưa nội dung mẫu vào bản dịch. Khi câu mẫu không vừa hai dòng hoặc vị trí không đủ vùng an toàn, giao diện sẽ báo lỗi.
+Mở `http://127.0.0.1:8787`, chọn video trong `inputs/`. Khung xem trước hiển thị ảnh thật; kéo thanh thời gian để kiểm tra nhiều cảnh. Kéo khối phụ đề mẫu lên xuống hoặc chỉnh thanh trượt để chọn vị trí cố định cho toàn video. Có thể sửa câu mẫu, chọn kiểu chữ, cỡ chữ, màu chữ và màu nền bằng bảng màu hoặc mã HEX, bật/tắt nền; các thay đổi hiển thị ngay trong khung xem trước; phụ đề mẫu dùng cùng bộ dựng chữ với video xuất nhưng không đưa nội dung mẫu vào bản dịch. Khi câu mẫu không vừa hai dòng hoặc vị trí không đủ vùng an toàn, giao diện sẽ báo lỗi.
 
 Giọng, tốc độ, âm lượng và thiết lập phụ đề được giữ riêng cho mỗi video trong phiên trang đang mở. Tải lại trang sẽ đặt lại mặc định. Khung xem trước chưa áp dụng cho xử lý hàng loạt; nghe thử giọng vẫn dùng mẫu có sẵn, chưa áp dụng tốc độ được chọn. Xem trước chỉ cần FFmpeg/ffprobe và Pillow, không chạy các model dịch hoặc giọng đọc.
+
+Với một video, chọn **Dịch qua web** rồi bấm **Nhận dạng lời thoại**. Khi Web UI báo đang chờ bản dịch, bấm **Sao chép prompt**, dán vào ChatGPT hoặc Claude, rồi dán JSON trả về vào Web UI và bấm **Kiểm tra và chạy tiếp**. Prompt chứa lời thoại tiếng Trung, ID từng đoạn và hướng dẫn dịch. Video, âm thanh và mốc thời gian giữ trên máy. Chế độ này không cần Ollama.
+
+Danh sách **Tác vụ dịch qua web** cho phép mở lại tác vụ đang chờ sau khi tải lại trang hoặc mở lại Web UI. Nếu một câu vẫn quá dài sau khi căn giọng theo nhịp đã chọn, Web UI tạo prompt rút gọn cho riêng đoạn đó. Dán JSON sửa đoạn để tiếp tục lồng giọng với các câu khác đã lưu.
 
 ## Chạy hàng loạt theo thư mục
 
@@ -60,7 +70,7 @@ HF_HUB_CACHE="$PWD/.models/hf-voice" .venv-voice/bin/python translate_video.py -
 ]
 ```
 
-Mỗi job cần `video`; các trường còn lại (`output`, `subtitle_position`, `voice_speed`, `voice_volume`, `original_volume`, `voice_name`) là tùy chọn, thiếu thì lấy theo cờ `--subtitle-position`/`--voice-speed`/... hoặc mặc định của chúng. Thiếu `output` thì dùng `--output-dir` (hoặc cùng thư mục video nguồn nếu không truyền `--output-dir`) với hậu tố `-vi.mp4`. Quy tắc bỏ qua/báo lỗi/tóm tắt giống hệt chế độ thư mục ở trên. Đây là cách giao diện web (`webui.py`, mục "Xử lý hàng loạt") gửi một lượt chạy hàng loạt với tham số chọn riêng cho từng video.
+Mỗi job cần `video`; các trường còn lại (`output`, `subtitle_position`, `voice_speed`, `voice_volume`, `original_volume`, `voice_name`, `font_scale`, `font_path`, `subtitle_color`, `subtitle_background_color`, `subtitle_background`) là tùy chọn, thiếu thì lấy theo cờ `--subtitle-position`/`--voice-speed`/... hoặc mặc định của chúng. Thiếu `output` thì dùng `--output-dir` (hoặc cùng thư mục video nguồn nếu không truyền `--output-dir`) với hậu tố `-vi.mp4`. Quy tắc bỏ qua/báo lỗi/tóm tắt giống hệt chế độ thư mục ở trên. `subtitle_background` dùng boolean JSON `true`/`false`; màu chữ/nền dùng chuỗi HEX. Giao diện hàng loạt có lựa chọn màu và bật/tắt nền riêng cho từng video. Đây là cách giao diện web (`webui.py`, mục "Xử lý hàng loạt") gửi một lượt chạy hàng loạt với tham số chọn riêng cho từng video.
 
 ## Dịch tự nhiên hơn
 
@@ -87,11 +97,11 @@ Bộ test thay thế cục bộ cho ba model (ASR/dịch/giọng) ở phần l�
 .venv-voice/bin/python -m unittest discover -s tests -v
 ```
 
-Để nghiệm thu, dùng clip tiếng Trung rõ lời một câu 10–20 giây; chạy lệnh trên với model thật, đối chiếu nội dung với bản chuẩn độc lập, nghe giọng so với mẫu Mai Anh 1,6×, xem phụ đề ở vị trí đã chọn, kiểm tra thời lượng/framing và giải mã MP4. Lặp lại khi chặn mạng; ghi lại phiên bản whisper.cpp, digest model Whisper và Qwen, thời gian xử lý và các giới hạn quan sát được.
+Để nghiệm thu, dùng clip tiếng Trung rõ lời một câu 10–20 giây; chạy lệnh trên với model thật, đối chiếu nội dung với bản chuẩn độc lập, nghe giọng so với mẫu Mai Anh 1,5×, xem phụ đề ở vị trí đã chọn, kiểm tra thời lượng/framing và giải mã MP4. Lặp lại khi chặn mạng; ghi lại phiên bản whisper.cpp, digest model Whisper và Qwen, thời gian xử lý và các giới hạn quan sát được.
 
 ## Giới hạn thời gian và thử lại
 
-Các tiến trình FFmpeg, FFprobe và Whisper có giới hạn 600 giây mỗi lượt (có thể giảm bằng `TTVIDEO_STAGE_TIMEOUT`, tính bằng giây); khi hết thời gian, cả nhóm tiến trình con được dừng; lỗi mã 75 hoặc hết thời gian được thử tối đa ba lượt, các lỗi tiến trình khác dừng ngay. Dịch Qwen thử tối đa ba lượt mỗi nhóm cho cả lượt dịch lẫn lượt biên tập, sau đó có thể tách nhóm và thử tối đa ba lượt mỗi đoạn; thiếu dịch vụ hoặc model được báo ngay. TTS chạy trong tiến trình riêng có timeout 600 giây mỗi lượt; lỗi tài nguyên tạm thời và giọng rỗng, im lặng hoặc không hữu hạn được thử tối đa ba lượt. Nếu lời đọc không căn vừa, toàn bộ câu được tạo lại tối đa ba lần với cùng nhịp đã chọn; nếu vẫn không vừa thì dừng. TTS chạy trong một tiến trình thường trú sống suốt cả lượt chạy (nạp model đúng một lần cho toàn bộ batch, không phải mỗi video hay mỗi câu phụ đề); nếu tiến trình đó treo quá timeout hoặc gặp lỗi, nó bị kill và khởi động lại, chỉ video đang xử lý lúc đó thất bại, các video khác trong batch không bị ảnh hưởng. Các kiểm tra này không bảo đảm phát hiện lời đọc thừa/lặp hay lỗi ngữ nghĩa. Đầu ra chỉ được công bố sau kiểm tra luồng, codec, kích thước, thời lượng, giải mã và tín hiệu âm thanh; việc tạo tên đích nguyên tử từ chối ghi đè ngay cả khi file xuất hiện trong lúc xử lý.
+Các tiến trình FFmpeg, FFprobe và Whisper có giới hạn 600 giây mỗi lượt (có thể giảm bằng `TTVIDEO_STAGE_TIMEOUT`, tính bằng giây); khi hết thời gian, cả nhóm tiến trình con được dừng; lỗi mã 75 hoặc hết thời gian được thử tối đa ba lượt, các lỗi tiến trình khác dừng ngay. Dịch Qwen thử tối đa ba lượt mỗi nhóm cho cả lượt dịch lẫn lượt biên tập, sau đó có thể tách nhóm và thử tối đa ba lượt mỗi đoạn; thiếu dịch vụ hoặc model được báo ngay. TTS chạy trong tiến trình riêng có timeout 600 giây mỗi lượt; lỗi tài nguyên tạm thời và giọng rỗng, im lặng hoặc không hữu hạn được thử tối đa ba lượt. Với thư mục và manifest, nếu lời đọc không căn vừa, toàn bộ câu được tạo lại tối đa ba lần với cùng nhịp đã chọn; nếu vẫn không vừa thì dừng. TTS chạy trong một tiến trình thường trú sống suốt cả lượt chạy (nạp model đúng một lần cho toàn bộ batch, không phải mỗi video hay mỗi câu phụ đề); nếu tiến trình đó treo quá timeout hoặc gặp lỗi, nó bị kill và khởi động lại, chỉ video đang xử lý lúc đó thất bại, các video khác trong batch không bị ảnh hưởng. Các kiểm tra này không bảo đảm phát hiện lời đọc thừa/lặp hay lỗi ngữ nghĩa. Đầu ra chỉ được công bố sau kiểm tra luồng, codec, kích thước, thời lượng, giải mã và tín hiệu âm thanh; việc tạo tên đích nguyên tử từ chối ghi đè ngay cả khi file xuất hiện trong lúc xử lý.
 
 CLI ghi `PIPELINE_PHASE` và `PIPELINE_TIMING` dạng JSON trên stderr, mỗi dòng có trường `video` (tên file) vì các video trong một batch chạy xen giai đoạn với nhau: thời gian thực của preflight, ASR, dịch, TTS/căn thời gian, ghép/kiểm tra và tổng cho video đó; nếu lỗi có công đoạn dừng cùng thời gian đã chạy.
 

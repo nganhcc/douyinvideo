@@ -227,7 +227,7 @@ class SuccessTests(unittest.TestCase):
             root = Path(directory)
             video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
             model.touch()
-            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=22050,volume=0.01', '-t', '6.3', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=22050,volume=0.01', '-t', '6.4', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
             fake_bin = root / 'bin'
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
@@ -261,12 +261,13 @@ class SuccessTests(unittest.TestCase):
             self.assertIn('Ba', result.stdout)
             decoded = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(output), '-vn', '-ac', '1', '-ar', '22050', '-f', 'f32le', '-'], check=True, capture_output=True).stdout
             samples = numpy.frombuffer(decoded, dtype='<f4')
+            # Allow 1.4 s for the final 2 s TTS waveform at the default 1.5×.
             # The last sentence fits only if the preferred 0.2 s delay is relaxed.
             # Check near its end as well as its start, to catch truncation.
             for second in (0.5, 1.7, 5.5, 6.1):
                 self.assertGreater(numpy.max(numpy.abs(samples[int(second*22050):int((second+.1)*22050)])), .01)
             self.assertLess(numpy.max(numpy.abs(samples[int(3*22050):int(4*22050)])), .01)
-            self.assertAlmostEqual(float(__import__('json').loads(subprocess.check_output(['ffprobe', '-v', 'error', '-show_format', '-of', 'json', str(output)]))['format']['duration']), 6.3, delta=.1)
+            self.assertAlmostEqual(float(__import__('json').loads(subprocess.check_output(['ffprobe', '-v', 'error', '-show_format', '-of', 'json', str(output)]))['format']['duration']), 6.4, delta=.1)
 
     def test_fragmented_speech_is_translated_as_a_complete_phrase(self):
         try:
@@ -279,7 +280,7 @@ class SuccessTests(unittest.TestCase):
             root = Path(directory)
             video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
             model.touch()
-            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=22050,volume=0.01', '-t', '6.3', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=22050,volume=0.01', '-t', '6.4', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
             fake_bin = root / 'bin'
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
@@ -311,12 +312,13 @@ class SuccessTests(unittest.TestCase):
             self.assertIn('Ba', result.stdout)
             decoded = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(output), '-vn', '-ac', '1', '-ar', '22050', '-f', 'f32le', '-'], check=True, capture_output=True).stdout
             samples = numpy.frombuffer(decoded, dtype='<f4')
+            # Allow 1.4 s for the final 2 s TTS waveform at the default 1.5×.
             # The last sentence fits only if the preferred 0.2 s delay is relaxed.
             # Check near its end as well as its start, to catch truncation.
             for second in (0.5, 5.5, 6.1):
                 self.assertGreater(numpy.max(numpy.abs(samples[int(second*22050):int((second+.1)*22050)])), .01)
             self.assertLess(numpy.max(numpy.abs(samples[int(3*22050):int(4*22050)])), .01)
-            self.assertAlmostEqual(float(__import__('json').loads(subprocess.check_output(['ffprobe', '-v', 'error', '-show_format', '-of', 'json', str(output)]))['format']['duration']), 6.3, delta=.1)
+            self.assertAlmostEqual(float(__import__('json').loads(subprocess.check_output(['ffprobe', '-v', 'error', '-show_format', '-of', 'json', str(output)]))['format']['duration']), 6.4, delta=.1)
 
     def test_phrase_spanning_five_seconds_is_kept_together(self):
         try:
@@ -329,7 +331,7 @@ class SuccessTests(unittest.TestCase):
             root = Path(directory)
             video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
             model.touch()
-            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=22050,volume=0.01', '-t', '9.3', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=22050,volume=0.01', '-t', '9.4', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
             fake_bin = root / 'bin'
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
@@ -361,12 +363,13 @@ class SuccessTests(unittest.TestCase):
             self.assertIn('Ba', result.stdout)
             decoded = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(output), '-vn', '-ac', '1', '-ar', '22050', '-f', 'f32le', '-'], check=True, capture_output=True).stdout
             samples = numpy.frombuffer(decoded, dtype='<f4')
+            # Allow 1.4 s for the final 2 s TTS waveform at the default 1.5×.
             # The last sentence fits only if the preferred 0.2 s delay is relaxed.
             # Check near its end as well as its start, to catch truncation.
             for second in (0.5, 8.5, 9.1):
                 self.assertGreater(numpy.max(numpy.abs(samples[int(second*22050):int((second+.1)*22050)])), .01)
             self.assertLess(numpy.max(numpy.abs(samples[int(3*22050):int(4*22050)])), .01)
-            self.assertAlmostEqual(float(__import__('json').loads(subprocess.check_output(['ffprobe', '-v', 'error', '-show_format', '-of', 'json', str(output)]))['format']['duration']), 9.3, delta=.1)
+            self.assertAlmostEqual(float(__import__('json').loads(subprocess.check_output(['ffprobe', '-v', 'error', '-show_format', '-of', 'json', str(output)]))['format']['duration']), 9.4, delta=.1)
 
     def test_many_segments_remain_linked_across_translation_batches(self):
         try:
@@ -390,7 +393,7 @@ class SuccessTests(unittest.TestCase):
                 calls = 0
                 def do_POST(self):
                     request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-                    target = json.loads(request['messages'][1]['content'])['segments']
+                    target = json.loads(request['messages'][-1]['content'])['segments']
                     Handler.calls += 1
                     translations = [] if len(target) == 3 and target[0]['id'] == 4 else [{'id': item['id'], 'translation': 'Doan %d' % item['id']} for item in reversed(target)]
                     if len(target) == 1:
@@ -471,13 +474,13 @@ class SuccessTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(output.is_file())
             subprocess.run(['ffmpeg', '-v', 'error', '-i', str(output), '-f', 'null', '-'], check=True)
-            # The synthetic TTS lasts two seconds; at 1.6× its audible output lasts 1.25 s.
+            # The synthetic TTS lasts two seconds; at the default 1.5× its audible output lasts 2 / 1.5 s.
             decoded = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(output), '-vn', '-ac', '1', '-ar', '22050', '-f', 'f32le', '-'], check=True, capture_output=True).stdout
             import numpy as np
             samples = np.frombuffer(decoded, dtype='<f4')
             active = np.flatnonzero(np.abs(samples) > 0.01)
             self.assertGreater(active.size, 0)
-            self.assertAlmostEqual((active[-1] - active[0]) / 22050, 1.25, delta=0.03)
+            self.assertAlmostEqual((active[-1] - active[0]) / 22050, 2 / 1.5, delta=0.03)
 
     def test_long_caption_is_split_into_successive_cues(self):
         try:
@@ -524,8 +527,8 @@ class SuccessTests(unittest.TestCase):
                 image = subprocess.check_output(['ffmpeg', '-v', 'error', '-ss', str(second), '-i', str(output), '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-'])
                 frames.append(image)
             self.assertNotEqual(frames[0], frames[1])
-            # One continuous fake voice lasts ~1.25 s, starting at 0.2 s.
-            # The first four-word display ends near 0.41 s on a 10 fps video.
+            # One continuous fake voice lasts ~1.33 s, starting at 0.2 s.
+            # The first four-word display ends near 0.42 s on a 10 fps video.
             from PIL import Image
             import io
             masks = []
