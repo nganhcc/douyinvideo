@@ -7,6 +7,9 @@ Các thuật ngữ dùng khi thảo luận việc chuyển lời thoại và ph�
 **Lời thoại gốc**:
 Lời nói tiếng Trung nghe được trong video, bao gồm lời dẫn và hội thoại.
 
+**Bản dịch web**:
+Bản tiếng Việt theo từng đoạn **lời thoại gốc**, do mô hình dịch trên web trả về và được người dùng đưa vào pipeline để tạo **giọng đọc Việt** và **phụ đề Việt**.
+
 **Phụ đề gốc**:
 Chữ tiếng Trung xuất hiện theo thời gian để thể hiện lời thoại trong video.
 
@@ -27,6 +30,12 @@ Lời nói tiếng Việt đọc nội dung đã dịch cho video.
 
 **Vị trí phụ đề cố định**:
 Tọa độ mép dưới khối phụ đề Việt, do người dùng chọn trước khi chạy (tham số `--subtitle-position`, tỉ lệ 0–1 tính từ đỉnh khung hình xuống) và giữ nguyên cho toàn bộ video. Thay thế cho cơ chế định vị bằng OCR trước đây.
+
+**Khung xem trước phụ đề**:
+Khung hiển thị ảnh tại thời điểm được chọn trong video nguồn, có phụ đề mẫu phủ lên để kiểm tra cách trình bày trước khi xử lý video.
+
+**Phụ đề mẫu**:
+Nội dung do người dùng nhập để kiểm tra vị trí, kiểu chữ, cỡ chữ và cách xuống dòng trong khung xem trước phụ đề. Nội dung này không được đưa vào video xuất.
 
 **File style dịch**:
 File `translation_style.json` ở repo root, lưu xưng hô cố định, thuật ngữ Trung–Việt cố định và ví dụ dịch mẫu, dùng để giữ nhất quán văn phong giữa các câu trong một video và giữa các video khác nhau.

@@ -86,6 +86,49 @@ class TranslateFunctionTests(unittest.TestCase):
         self.assertEqual(result, ['VI1', 'VI2', 'VI3'])
         self.assertEqual(len(calls), 6)
 
+    def test_single_video_preserves_valid_edits_and_recovers_only_missing_id(self):
+        calls = []
+
+        class Opener:
+            def open(self, request, timeout=None):
+                body = json.loads(request.data)
+                content = json.loads(body['messages'][-1]['content'])
+                ids = [segment['id'] for segment in content['segments']]
+                editing = 'draft_translation' in content
+                calls.append((body, content, ids, editing))
+                items = [{'id': i, 'translation': f'{"Biên tập" if editing else "Bản đầu"} {i}'}
+                         for i in ids if not editing or i != 2]
+                return FakeResponse({'message': {'content': json.dumps(items)}})
+
+        with mock.patch.object(video.urllib.request, 'build_opener', return_value=Opener()), \
+                mock.patch.dict('os.environ', {'TTVIDEO_TRANSLATION_EDIT_PASS': '1'}):
+            with mock.patch('sys.stderr') as stderr:
+                result = video.translate(self.segments(4), recover=True)
+
+        self.assertEqual(result, ['Biên tập 1', 'Bản đầu 2', 'Biên tập 3', 'Biên tập 4'])
+        edits = [call for call in calls if call[3]]
+        self.assertEqual([call[2] for call in edits], [[1, 2, 3]] * 3 + [[2]] * 3 + [[4]])
+        self.assertNotIn('format', edits[0][0])
+        self.assertEqual(edits[1][0]['format']['items']['properties']['id']['enum'], [1, 2, 3])
+        self.assertEqual(edits[-1][1]['edited_so_far'], result[:3])
+        self.assertIn('Dùng bản dịch lượt đầu cho ID 2', str(stderr.write.call_args_list))
+
+    def test_single_video_rejects_duplicate_ids_and_untranslated_items(self):
+        items, problems = video._translation_items(
+            '[{"id": 1, "translation": "Một"}, {"id": 1, "translation": "Lặp"}, '
+            '{"id": 2, "translation": "中文"}, {"id": 4, "translation": "Thừa"}]', {1, 2, 3})
+        self.assertEqual(items, {})
+        for detail in ('trùng ID 1', 'chữ Hán ở ID 2', 'thiếu ID 3', 'thừa ID 4'):
+            self.assertIn(detail, problems)
+
+    def test_single_video_stops_on_unrecoverable_first_pass(self):
+        opener = mock.Mock()
+        opener.open.side_effect = lambda *a, **kw: FakeResponse({'message': {'content': '[]'}})
+        with mock.patch.object(video.urllib.request, 'build_opener', return_value=opener):
+            with self.assertRaisesRegex(RuntimeError, 'Dịch .*thiếu ID 1'):
+                video.translate(self.segments(1), recover=True)
+        self.assertEqual(opener.open.call_count, 3)
+
     def test_connection_refused_fails_fast_without_retrying(self):
         class Opener:
             def open(self, request, timeout=None):

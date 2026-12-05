@@ -1,0 +1,29 @@
+PIPELINE_PHASE {"phase": "preflight", "seconds": 2.358569}
+PIPELINE_PHASE {"phase": "asr", "seconds": 4.193846}
+OCR manifest {"version": 1, "scope": "sampled", "duration": 49.805011, "extra_budget": 3, "extra_samples": 3, "samples": [{"time": 0.5, "purposes": ["position", "content"]}, {"time": 1.4100000000000001, "purposes": ["content"]}, {"time": 2.0, "purposes": ["position"]}, {"time": 30.0, "purposes": ["position"]}, {"time": 34.16, "purposes": ["content"]}, {"time": 49.18, "purposes": ["content"]}]}
+OCR requested samples=6 extra=3/3
+OCR initializing local detector/recognizer
+Connectivity check to the model hoster has been skipped because `DISABLE_MODEL_SOURCE_CHECK` is enabled.
+/Users/nganh.cc/ttvideo/.venv-ocr/lib/python3.11/site-packages/paddle/utils/cpp_extension/extension_utils.py:718: UserWarning: No ccache found. Please be aware that recompiling all source files may be required. You can download and install ccache from: https://github.com/ccache/ccache/blob/master/doc/INSTALL.md
+  warnings.warn(warning_message)
+Creating model: ('PP-OCRv5_server_det', '/Users/nganh.cc/ttvideo/.models/paddleocr/PP-OCRv5_server_det')
+Creating model: ('PP-OCRv5_server_rec', '/Users/nganh.cc/ttvideo/.models/paddleocr/PP-OCRv5_server_rec')
+OCR samples 0/6 requested=6 extra=3/3
+OCR samples 1/6 video=0.500/49.805s OCR=9.319s
+OCR samples 2/6 video=1.433/49.805s OCR=17.929s
+OCR samples 3/6 video=2.000/49.805s OCR=25.818s
+OCR samples 4/6 video=30.000/49.805s OCR=34.024s
+OCR samples 5/6 video=34.167/49.805s OCR=38.883s
+OCR samples 6/6 video=49.200/49.805s OCR=47.810s
+OCR profile {"elapsed_seconds": 51.662343083065934, "setup_seconds": 3.0537828750675544, "model_load_seconds": 2.213537500007078, "decode_seconds": 0.7362111083930358, "detection_seconds": 13.463768879068084, "recognition_seconds": 34.3256639278261, "pipeline_seconds": 47.81007029290777, "write_seconds": 0.0016041658818721771, "requested_samples": 6, "selected_samples": 6, "completed_samples": 6, "extra_samples": 3, "decoded_frames": 1494, "detector_calls": 6, "recognizer_calls": 90, "frame_cache_hits": 0, "tensor_cache_bytes": 22424, "tensor_cache_hits": 69, "tensor_cache_misses": 457, "recognizer_inference_calls": 89}
+ASR fallback: lời thoại và OCR bất đồng tại 0.00–1.04s
+ASR fallback: lời thoại và OCR bất đồng tại 1.78–3.06s
+ASR fallback: lời thoại và OCR bất đồng tại 29.84–31.14s
+ASR fallback: lời thoại và OCR bất đồng tại 33.42–34.90s
+ASR fallback: OCR chưa đủ căn cứ tại 48.60–49.76s
+PIPELINE_PHASE {"phase": "ocr", "seconds": 51.892693}
+PIPELINE_PHASE {"phase": "translation", "seconds": 32.643449}
+Đoạn 1 nguồn 0.00–5.68s (mảnh 1,2,3,4): 将给大家推荐一个网站这个Hicksfield它开源了一整套95分钟电影级别的提示词 | Việt 0.20–5.65s (1.6x): Tôi sẽ giới thiệu một trang web, trang web này tên là Hicksfield, nó đã mở nguồn một bộ sưu tập toàn bộ các prompt cấp độ phim điện ảnh dài 95 phút
+Đoạn 2 nguồn 5.68–11.10s (mảnh 5,6,7,8): 也就是说它每一段视频的每一个镜头就15秒15秒或者10秒10秒的 | Việt 5.88–9.84s (1.6x): Nghĩa là, mỗi cảnh trong từng đoạn video đều được chia thành 15 giây, 15 giây hoặc 10 giây, 10 giây
+Lỗi: Căn phụ đề 11.10–16.88s: Mốc từng tiếng của giọng Việt không hợp lệ
+PIPELINE_TIMING {"status": "failed", "phases_seconds": {"preflight": 2.358569, "asr": 4.193846, "ocr": 51.892693, "translation": 32.643449, "tts_alignment": 17.073667}, "total_seconds": 108.162223, "failed_phase": "tts_alignment"}
