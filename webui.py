@@ -4,21 +4,28 @@
 Chạy: python3 webui.py
 Mở trình duyệt: http://127.0.0.1:8787
 """
+from contextlib import contextmanager
+from functools import lru_cache
 import html
 import json
 import math
-import tempfile
-from functools import lru_cache
 import os
+from queue import Queue
+import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import threading
+import time
 import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from translate_video import parse_web_translation, write_json_atomic
+from translate_video import (
+    parse_web_translation, video_signature, web_output_published, web_translation_prompt, write_json_atomic,
+)
 
 ROOT = Path(__file__).resolve().parent
 INPUT_DIR = ROOT / 'inputs'
@@ -45,20 +52,76 @@ FONT_CHOICES = {
     'avenir_next_bold': ('Avenir Next Bold', SYSTEM_FONTS_DIR / 'Avenir Next.ttc', '"Avenir Next", sans-serif'),
 }
 DEFAULT_FONT_KEY = 'verdana_bold'
+DEFAULT_VOICE_NAME = 'Xuân Vĩnh'
+DEFAULT_VOICE_SPEED = 1.2
+DEFAULT_VOICE_VOLUME = 1.0
+DEFAULT_ORIGINAL_VOLUME = 0.07
+DEFAULT_SUBTITLE_LENGTH = '4'
 
 DEMO_TEXT = 'Xin chào, tôi là giọng đọc minh hoạ cho video của bạn.'
 VOICE_DEMO_DIR = ROOT / '.cache' / 'voice_demos'
 VOICE_DEMO_DIR.mkdir(parents=True, exist_ok=True)
 demo_lock = threading.Lock()
 
-BATCH_MANIFEST_DIR = ROOT / '.cache' / 'batch_manifests'
-BATCH_MANIFEST_DIR.mkdir(parents=True, exist_ok=True)
 WEB_TRANSLATION_DIR = ROOT / '.cache' / 'web_translations'
-# Must match the phase names translate_video.py's PipelineTiming prints, in order.
-STAGE_ORDER = ['preflight', 'asr', 'translation', 'tts_alignment', 'encode_validation']
-
 jobs = {}
 jobs_lock = threading.Lock()
+web_processes = set()
+process_lock = threading.Lock()
+stopping = threading.Event()
+shutdown_finished = threading.Event()
+batch_queues = {}
+
+
+def signal_process_group(process, sig):
+    try:
+        os.killpg(process.pid, sig)
+    except ProcessLookupError:
+        pass
+
+
+@contextmanager
+def web_process(command, **kwargs):
+    with process_lock:
+        if stopping.is_set():
+            raise RuntimeError('Server đang tắt.')
+        process = subprocess.Popen(command, start_new_session=True, **kwargs)
+        web_processes.add(process)
+    try:
+        with process:
+            yield process
+    finally:
+        with process_lock:
+            web_processes.discard(process)
+
+
+def run_web_command(command, *, timeout=None, **kwargs):
+    with web_process(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            signal_process_group(process, signal.SIGKILL)
+            process.communicate()
+            raise
+        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
+def stop_web_processes():
+    with process_lock:
+        stopping.set()
+        processes = list(web_processes)
+
+    # Terminate the Python pipeline through its stage and TTS worker cleanup.
+    for process in processes:
+        signal_process_group(process, signal.SIGTERM)
+    deadline = time.monotonic() + 3
+    for process in processes:
+        try:
+            process.wait(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            pass
+        signal_process_group(process, signal.SIGKILL)
+        process.wait()
 
 
 def ensure_voice_demo(voice_name):
@@ -79,8 +142,8 @@ tts.save(audio, sys.argv[3])
         env['HF_HUB_DISABLE_TELEMETRY'] = '1'
         env.setdefault('HF_HUB_CACHE', str(ROOT / '.models' / 'hf-voice'))
         tmp_path = path.with_suffix('.tmp.wav')
-        result = subprocess.run([sys.executable, '-c', worker, DEMO_TEXT, voice_name, str(tmp_path)],
-                                 cwd=str(ROOT), env=env, capture_output=True, text=True)
+        result = run_web_command([sys.executable, '-c', worker, DEMO_TEXT, voice_name, str(tmp_path)],
+                                 cwd=str(ROOT), env=env, text=True)
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or 'không tạo được giọng demo')
         tmp_path.replace(path)
@@ -101,10 +164,10 @@ def source_video(name):
 
 @lru_cache(maxsize=32)
 def _probe_video(path, modified, size):
-    result = subprocess.run(
+    result = run_web_command(
         ['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
          'stream=width,height:format=duration', '-of', 'json', str(path)],
-        capture_output=True, text=True, timeout=15)
+        text=True, timeout=15)
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or 'ffprobe lỗi')
     info = json.loads(result.stdout)
@@ -143,17 +206,17 @@ def run_job(job_id, video_path, output_path, params, *, web_phase=None):
                '--subtitle-background' if params['subtitle_background'] else '--no-subtitle-background']
     if params.get('lock_voice_speed', False):
         command.append('--lock-voice-speed')
+    if 'subtitle_length' in params:
+        command += ['--subtitle-length', params['subtitle_length']]
     if web_phase:
         command += [f'--{web_phase}-web-translation', str(WEB_TRANSLATION_DIR / job_id)]
     job['command'] = ' '.join(command)
     try:
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    text=True, bufsize=1, cwd=str(ROOT))
-        job['process'] = process
-        for line in process.stdout:
-            with jobs_lock:
-                job['log'].append(line.rstrip('\n'))
-        process.wait()
+        with web_process(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, bufsize=1, cwd=str(ROOT)) as process:
+            for line in process.stdout:
+                with jobs_lock:
+                    job['log'].append(line.rstrip('\n'))
         with jobs_lock:
             job['done'] = True
             job['success'] = process.returncode == 0
@@ -163,6 +226,44 @@ def run_job(job_id, video_path, output_path, params, *, web_phase=None):
             job['done'] = True
             job['success'] = False
             job['log'].append(f'Lỗi khởi chạy: {exc}')
+
+
+def job_metadata(video_path, output_path, output_name, params):
+    return {'video': str(video_path), 'output': str(output_path), 'output_name': output_name,
+            'params': {**params, 'font_path': str(params['font_path'])}}
+
+
+def read_job_form(get):
+    video_path = source_video(get('video', ''))
+    output_name = get('output', '').strip() or video_path.stem + '-vi.mp4'
+    if not output_name.lower().endswith('.mp4'):
+        output_name += '.mp4'
+    output_path = (OUTPUT_DIR / output_name).resolve()
+    if Path(output_name).name != output_name or output_path.parent != OUTPUT_DIR.resolve() or output_path.exists():
+        raise ValueError('Tên file đầu ra không hợp lệ hoặc đã tồn tại')
+    voice_name = get('voice_name', DEFAULT_VOICE_NAME)
+    if voice_name not in PRESET_VOICES:
+        raise ValueError('Giọng đọc không hợp lệ')
+    font_style = get('font_style', DEFAULT_FONT_KEY)
+    if font_style not in FONT_CHOICES:
+        raise ValueError('Kiểu chữ không hợp lệ')
+    policy = get('voice_speed_policy', 'auto')
+    length = get('subtitle_length', DEFAULT_SUBTITLE_LENGTH)
+    if policy not in ('auto', 'locked') or length not in ('4', 'auto'):
+        raise ValueError('Chế độ nhịp đọc hoặc giới hạn chữ phụ đề không hợp lệ')
+    params = {}
+    for key, default, minimum, maximum in (
+        ('subtitle_position', .91, .1, 1), ('voice_speed', DEFAULT_VOICE_SPEED, .5, 2),
+        ('voice_volume', DEFAULT_VOICE_VOLUME, 0, 1), ('original_volume', DEFAULT_ORIGINAL_VOLUME, 0, 1),
+        ('font_scale', 1, .5, 2),
+    ):
+        value = float(get(key, default))
+        if not minimum <= value <= maximum:
+            raise ValueError(f'Tham số {key} vượt phạm vi cho phép')
+        params[key] = value
+    params.update(lock_voice_speed=policy == 'locked', subtitle_length=length, voice_name=voice_name,
+                  font_path=FONT_CHOICES[font_style][1], **parse_subtitle_style(get))
+    return video_path, output_path, output_name, params
 
 
 def web_translation_directory(job_id):
@@ -192,65 +293,180 @@ def web_translation_status(job_id):
     return {**status, 'state': 'waiting', 'prompt': checkpoint['prompt']}
 
 
-def update_stage(job, line):
-    # translate_video.py now runs one stage across every video in the batch
-    # before moving to the next (so e.g. the TTS model loads once for the
-    # whole batch), instead of one video going through every stage in turn.
-    # It reports progress as PIPELINE_PHASE/PIPELINE_TIMING JSON lines on
-    # stderr, tagged with which video each line belongs to; turn those into
-    # a per-video/per-stage status grid for the UI.
-    line = line.rstrip('\n')
-    if line.startswith('PIPELINE_PHASE '):
-        try:
-            data = json.loads(line[len('PIPELINE_PHASE '):])
-        except ValueError:
-            return
-        stages = job['stages'].setdefault(data['video'], {s: 'pending' for s in STAGE_ORDER})
-        if data['phase'] in stages:
-            stages[data['phase']] = 'done'
-            index = STAGE_ORDER.index(data['phase'])
-            if index + 1 < len(STAGE_ORDER):
-                stages[STAGE_ORDER[index + 1]] = 'running'
-    elif line.startswith('PIPELINE_TIMING '):
-        try:
-            data = json.loads(line[len('PIPELINE_TIMING '):])
-        except ValueError:
-            return
-        stages = job['stages'].setdefault(data['video'], {s: 'pending' for s in STAGE_ORDER})
-        if data['status'] == 'success':
-            for stage in STAGE_ORDER:
-                stages[stage] = 'done'
-        else:
-            stages[data['failed_phase']] = 'failed'
-
-
-def run_batch_job(job_id, manifest_path, output_dir):
-    job = jobs[job_id]
-    command = [sys.executable, str(ROOT / 'translate_video.py'), '--jobs-manifest', str(manifest_path), '--output-dir', str(output_dir)]
-    job['command'] = ' '.join(command)
+def batch_job_status(directory, meta):
+    job_id = directory.name
+    job = jobs.get(job_id, {})
+    log = job.get('log', [])
+    font_style = next((key for key, (_, path, _) in FONT_CHOICES.items()
+                       if str(path) == meta['params'].get('font_path')), DEFAULT_FONT_KEY)
+    status = {'id': job_id, 'video': meta['source_name'], 'output': meta['output_name'],
+              'params': meta['params'], 'font_style': font_style, 'log': list(log[-25:])}
+    if (directory / 'completed.json').is_file() or web_output_published(directory, Path(meta['output'])):
+        return {**status, 'state': 'completed'}
+    finish_result = job.get('phase') == 'finish' and (directory / 'finish_error.json').is_file()
+    if job.get('done') is False and not finish_result:
+        phase = job.get('phase', 'prepare')
+        active = {**status, 'state': 'queued' if job.get('queued') else phase}
+        progress = directory / 'progress.json'
+        if active['state'] == 'finish':
+            active['message'] = (json.loads(progress.read_text()) if progress.is_file()
+                                 else 'Đang chờ trong lượt xuất')
+        return active
+    checkpoint_path = directory / 'checkpoint.json'
+    if not checkpoint_path.is_file():
+        return {**status, 'state': 'prepare_failed',
+                'message': next((line for line in reversed(log) if 'Lỗi' in line), 'Nhận dạng chưa hoàn tất.')}
+    checkpoint = json.loads(checkpoint_path.read_text())
     try:
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    text=True, bufsize=1, cwd=str(ROOT))
-        job['process'] = process
-        for line in process.stdout:
-            with jobs_lock:
-                job['log'].append(line.rstrip('\n'))
-                update_stage(job, line)
-        process.wait()
-        with jobs_lock:
-            job['done'] = True
-            job['success'] = process.returncode == 0
-            job['log'].append(f'--- Kết thúc (mã {process.returncode}) ---')
-    except Exception as exc:
-        with jobs_lock:
-            job['done'] = True
-            job['success'] = False
-            job['log'].append(f'Lỗi khởi chạy: {exc}')
-    finally:
+        if checkpoint['video_signature'] != video_signature(Path(meta['video'])):
+            raise ValueError('Video nguồn đã thay đổi. Hãy tạo prompt mới.')
+    except (OSError, ValueError) as exc:
+        return {**status, 'state': 'source_changed', 'message': str(exc)}
+    for filename, state in [('repair.json', 'repair'), ('supplement.json', 'supplement')]:
+        path = directory / filename
+        if path.is_file():
+            fix = json.loads(path.read_text())
+            return {**status, 'state': state, 'prompt': fix['prompt'],
+                    'message': fix.get('message') or f"Cần rút gọn đoạn {fix['id']}."}
+    if (directory / 'translations.json').is_file():
+        error = directory / 'finish_error.json'
+        if error.is_file() or job.get('error'):
+            return {**status, 'state': 'finish_failed',
+                    'message': job.get('error') or json.loads(error.read_text())}
+        return {**status, 'state': 'ready', 'message': job.get('notice', '')}
+    return {**status, 'state': 'waiting', 'prompt': checkpoint['prompt']}
+
+
+def batch_tasks():
+    tasks = {}
+    for path in WEB_TRANSLATION_DIR.glob('*/job.json'):
         try:
-            manifest_path.unlink()
-        except OSError:
-            pass
+            meta = json.loads(path.read_text())
+            if not meta.get('batch'):
+                continue
+            name = meta['source_name']
+            current = tasks.get(name)
+            if current is None or meta['created_ns'] > current[1]['created_ns']:
+                tasks[name] = (path.parent, meta)
+        except (OSError, ValueError, KeyError):
+            continue
+    return tasks
+
+
+def batch_status():
+    return {name: batch_job_status(directory, meta) for name, (directory, meta) in batch_tasks().items()}
+
+
+def run_batch_export(directories):
+    with jobs_lock:
+        submitted = {directory: jobs[directory.name] for directory in directories}
+    command = [sys.executable, '-u', str(ROOT / 'translate_video.py'),
+               '--export-web-translations', *(str(directory) for directory in directories)]
+    error = ''
+    disk_full = False
+    try:
+        result = run_web_command(command, cwd=str(ROOT), text=True)
+        disk_full = result.returncode == 75 or 'No space left on device' in result.stderr
+        if result.returncode and not disk_full:
+            error = (result.stderr.strip().splitlines() or ['Tiến trình xuất đã dừng.'])[-1]
+    except Exception as exc:
+        error = str(exc)
+    with jobs_lock:
+        for directory, job in submitted.items():
+            job['done'] = True
+            if (directory / 'completed.json').is_file() or (directory / 'repair.json').is_file():
+                continue
+            if disk_full:
+                job['notice'] = 'Đã dừng lượt xuất vì hết dung lượng. Giải phóng bộ nhớ rồi bấm xuất tiếp.'
+            elif not (directory / 'finish_error.json').is_file() and not error:
+                job['error'] = 'Tiến trình xuất đã dừng trước khi video hoàn tất.'
+            else:
+                job['error'] = error
+    return disk_full
+
+
+def batch_worker(queue, phase):
+    while not stopping.is_set():
+        directories = queue.get()
+        try:
+            if stopping.is_set():
+                return
+            with jobs_lock:
+                for directory in directories:
+                    jobs[directory.name]['queued'] = False
+            if phase == 'prepare':
+                directory, = directories
+                meta = json.loads((directory / 'job.json').read_text())
+                run_job(directory.name, Path(meta['video']), Path(meta['output']), meta['params'],
+                        web_phase='prepare')
+                with jobs_lock:
+                    jobs[directory.name]['done'] = True
+            elif run_batch_export(directories):
+                with jobs_lock:
+                    while not queue.empty():
+                        for directory in queue.get_nowait():
+                            jobs[directory.name]['done'] = True
+                            jobs[directory.name]['notice'] = 'Lượt xuất tạm dừng vì hết dung lượng.'
+                        queue.task_done()
+        except Exception as exc:
+            with jobs_lock:
+                for directory in directories:
+                    jobs[directory.name].update(done=True, error=str(exc), log=[f'Lỗi: {exc}'])
+        finally:
+            queue.task_done()
+
+
+def enqueue_batch(phase, directories):
+    if not directories:
+        return
+    if phase not in batch_queues:
+        queue = batch_queues[phase] = Queue()
+        threading.Thread(target=batch_worker, args=(queue, phase), daemon=True).start()
+    for directory in directories:
+        jobs[directory.name] = {'log': [], 'done': False, 'phase': phase, 'queued': True}
+    batch_queues[phase].put(directories)
+
+
+def save_batch_answer(directory, status, answer):
+    checkpoint = json.loads((directory / 'checkpoint.json').read_text())
+    ids = set(range(1, len(checkpoint['segments']) + 1))
+    repair_path = directory / 'repair.json'
+    supplement_path = directory / 'supplement.json'
+    translations = directory / 'translations.json'
+    if status == 'repair':
+        repair = json.loads(repair_path.read_text())
+        segment = repair['id']
+        value = parse_web_translation(answer, repair['request_id'], {segment})[segment]
+        if value == repair['translation']:
+            raise ValueError(f'Đoạn {segment} cần một câu đã rút gọn.')
+        lines = json.loads(translations.read_text())
+        lines[segment - 1] = value
+    else:
+        accepted = {}
+        request_id = directory.name
+        if status == 'supplement':
+            supplement = json.loads(supplement_path.read_text())
+            accepted = {int(key): text for key, text in supplement['accepted'].items()}
+            request_id = supplement['request_id']
+        accepted.update(parse_web_translation(answer, request_id, ids - accepted.keys(), allow_incomplete=True))
+        missing = sorted(ids - accepted.keys())
+        if missing:
+            request_id = uuid.uuid4().hex
+            prompt = web_translation_prompt(request_id, [
+                {'id': index, 'text': checkpoint['segments'][index - 1]['text']} for index in missing])
+            write_json_atomic(supplement_path, {
+                'request_id': request_id, 'accepted': accepted, 'prompt': prompt,
+                'message': f'Thiếu đoạn {", ".join(map(str, missing))}. Đã lưu các đoạn hợp lệ.',
+            })
+            return
+        lines = [accepted[index] for index in sorted(ids)]
+    if (directory / 'render').exists():
+        shutil.rmtree(directory / 'render')
+    write_json_atomic(translations, lines)
+    repair_path.unlink(missing_ok=True)
+    supplement_path.unlink(missing_ok=True)
+    (directory / 'finish_error.json').unlink(missing_ok=True)
+    jobs.pop(directory.name, None)
 
 
 PAGE = """<!doctype html>
@@ -277,19 +493,6 @@ PAGE = """<!doctype html>
   .row button {{ margin-top: 0; white-space: nowrap; }}
   .topbar {{ display: flex; justify-content: space-between; align-items: center; }}
   #stop_btn {{ margin-top: 0; background: #c0262c; color: #fff; border: none; border-radius: 4px; }}
-  hr {{ margin: 2rem 0 1rem; border: none; border-top: 1px solid #ddd; }}
-  .batch-item {{ border: 1px solid #ddd; border-radius: 6px; padding: .6rem .8rem; margin-top: .6rem; }}
-  .batch-item label.row {{ margin-top: 0; font-weight: 600; }}
-  .batch-params {{ margin-top: .6rem; display: flex; flex-direction: column; gap: .4rem; }}
-  .batch-params .row label {{ width: 9rem; font-weight: 400; margin-top: 0; flex-shrink: 0; }}
-  .batch-params select {{ width: auto; flex: 1; }}
-  #batch_grid {{ width: 100%; border-collapse: collapse; margin-top: .8rem; font-size: .85rem; }}
-  #batch_grid th, #batch_grid td {{ border: 1px solid #ddd; padding: .3rem .5rem; text-align: center; }}
-  #batch_grid td:first-child {{ text-align: left; font-weight: 600; }}
-  .stage-pending {{ color: #aaa; }}
-  .stage-running {{ color: #b8860b; }}
-  .stage-done {{ color: #1a7f1a; }}
-  .stage-failed {{ color: #c0262c; font-weight: 700; }}
   .preview-wrap {{ display: flex; gap: 1rem; align-items: flex-start; margin-top: .6rem; }}
   .preview-controls {{ flex: 1; min-width: 0; }}
   .preview-stage {{ flex: 1.3; min-width: 0; background: #111; border-radius: 8px; padding: .7rem; color: #eee; }}
@@ -302,6 +505,21 @@ PAGE = """<!doctype html>
   #preview_time {{ width: 100%; }}
   .preview-stage .hint {{ color: #ccc; }}
   #preview_message, #subtitle_message {{ min-height: 1.3em; margin-top: .4rem; font-size: .85rem; }}
+  .batch-actions {{ position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: .6rem;
+                    padding: .85rem 0; background: #fff; border-bottom: 1px solid #ddd; }}
+  .batch-actions button, .video-task button {{ margin-top: 0; }}
+  .batch-actions button {{ border: 1px solid #333; border-radius: 5px; background: #222; color: #fff; }}
+  button:disabled {{ opacity: .55; cursor: default; }}
+  .video-task {{ border: 1px solid #ddd; border-radius: 8px; margin: .8rem 0; padding: .9rem; overflow-wrap: anywhere; }}
+  .video-task h2 {{ font-size: 1.02rem; margin: 0; }}
+  .task-heading, .task-tools {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .6rem; }}
+  .task-heading label {{ display: inline-flex; align-items: center; gap: .35rem; margin: 0; }}
+  .video-task textarea {{ width: 100%; box-sizing: border-box; margin: .25rem 0; }}
+  .video-task pre {{ white-space: pre-wrap; max-height: 14rem; overflow: auto; }}
+  .video-task form {{ border-top: 1px solid #ddd; margin-top: .8rem; }}
+  .video-task form #video_field, .video-task form #mode_field, .video-task form #run_video {{ display: none; }}
+  #single_video {{ margin-top: 1.2rem; }}
+  [hidden] {{ display: none !important; }}
   @media (max-width: 580px) {{ .preview-wrap {{ flex-direction: column; }} .preview-stage {{ width: 100%; box-sizing: border-box; }} }}
 
 </style>
@@ -312,8 +530,47 @@ PAGE = """<!doctype html>
   <button type="button" id="stop_btn">⏹ Tắt server</button>
 </div>
 
+<section id="batch_web" aria-label="Dịch nhiều video qua web">
+  <p>Chọn video trong <code>inputs/</code>. Có thể chỉnh riêng từng video trước khi tạo prompt.</p>
+  <div class="batch-actions">
+    <button type="button" id="prepare_all" disabled>Tạo prompt cho video đã chọn</button>
+    <button type="button" id="export_ready" disabled>Xuất video sẵn sàng</button>
+  </div>
+  <p id="batch_message" role="status"></p>
+  <div id="video_tasks"></div>
+</section>
+<template id="video_task_template">
+  <article class="video-task">
+    <div class="task-heading">
+      <label><input type="checkbox" class="select-video" checked><span class="video-name"></span></label>
+      <button type="button" class="edit-video">Chỉnh thông số và xem trước</button>
+    </div>
+    <p class="hint video-settings"></p>
+    <div class="editor-slot"></div>
+    <p class="task-state" role="status"></p>
+    <div class="task-tools">
+      <button type="button" class="retry-video" hidden>Thử lại</button>
+      <a class="video-download" hidden>Tải video</a>
+    </div>
+    <div class="task-translation" hidden>
+      <label>Prompt cho ChatGPT hoặc Claude
+        <textarea class="video-prompt" rows="4" readonly></textarea>
+      </label>
+      <button type="button" class="copy-prompt">Sao chép prompt</button>
+      <label>JSON trả về
+        <textarea class="video-answer" rows="4" spellcheck="false"></textarea>
+      </label>
+      <span class="hint answer-message" role="status"></span>
+    </div>
+    <details class="video-log" hidden><summary>Tiến trình</summary><pre></pre></details>
+  </article>
+</template>
+
+<details id="single_video">
+<summary>Dịch một video (Ollama hoặc tác vụ web trước đây)</summary>
+<div id="form_home">
 <form id="form">
-  <label>Video đầu vào (từ thư mục <code>inputs/</code>)
+  <label id="video_field">Video đầu vào (từ thư mục <code>inputs/</code>)
     <select name="video" id="video">{video_options}</select>
     <span class="hint">Copy video cần dịch vào thư mục inputs/ rồi bấm tải lại trang.</span>
   </label>
@@ -350,6 +607,12 @@ PAGE = """<!doctype html>
       <label>Kiểu chữ phụ đề
         <select name="font_style" id="font_style">{font_style_options}</select>
       </label>
+      <label>Giới hạn chữ mỗi lượt phụ đề
+        <select name="subtitle_length" id="subtitle_length">
+          <option value="4" selected>Tối đa 4 chữ</option>
+          <option value="auto">Tự gom chữ vừa tối đa 2 dòng</option>
+        </select>
+      </label>
       {subtitle_style_controls}
       <label>Phụ đề mẫu (chỉ dùng xem trước)
         <input type="text" id="preview_text" value="Phụ đề demo của bạn" maxlength="500">
@@ -372,8 +635,8 @@ PAGE = """<!doctype html>
 
   <label>Tốc độ đọc giọng Việt (0.5–2.0×)
     <div class="row">
-      <input type="range" name="voice_speed" id="voice_speed" min="0.5" max="2.0" step="0.05" value="1.5">
-      <output for="voice_speed" id="out_voice_speed">1.5</output>
+      <input type="range" name="voice_speed" id="voice_speed" min="0.5" max="2.0" step="0.05" value="{voice_speed}">
+      <output for="voice_speed" id="out_voice_speed">{voice_speed}</output>
     </div>
   </label>
 
@@ -386,26 +649,27 @@ PAGE = """<!doctype html>
 
   <label>Âm lượng giọng Việt (0-1)
     <div class="row">
-      <input type="range" name="voice_volume" id="voice_volume" min="0" max="1" step="0.01" value="0.75">
-      <output for="voice_volume" id="out_voice_volume">0.75</output>
+      <input type="range" name="voice_volume" id="voice_volume" min="0" max="1" step="0.01" value="{voice_volume}">
+      <output for="voice_volume" id="out_voice_volume">{voice_volume}</output>
     </div>
   </label>
 
   <label>Âm lượng giọng gốc tiếng Trung (0-1)
     <div class="row">
-      <input type="range" name="original_volume" id="original_volume" min="0" max="1" step="0.01" value="0.18">
-      <output for="original_volume" id="out_original_volume">0.18</output>
+      <input type="range" name="original_volume" id="original_volume" min="0" max="1" step="0.01" value="{original_volume}">
+      <output for="original_volume" id="out_original_volume">{original_volume}</output>
     </div>
   </label>
 
-  <label>Cách dịch
+  <label id="mode_field">Cách dịch
     <select name="translation_mode" id="translation_mode">
+      <option value="web" selected>Dịch qua web</option>
       <option value="local">Dịch local (Ollama)</option>
-      <option value="web">Dịch qua web</option>
     </select>
   </label>
-  <button type="submit" id="run_video">Chạy dịch video</button>
+  <button type="submit" id="run_video">Nhận dạng lời thoại</button>
 </form>
+</div>
 
 <div class="status" id="status"></div>
 <label id="web_jobs_label" hidden>Tác vụ dịch qua web
@@ -421,17 +685,7 @@ PAGE = """<!doctype html>
   <span class="hint" id="web_answer_message" role="status"></span>
 </section>
 <pre id="log"></pre>
-
-<hr>
-<h1>Xử lý hàng loạt</h1>
-<p class="hint">Chọn nhiều video, mỗi video có thể chỉnh tham số riêng (giọng, tốc độ, âm lượng, vị trí, màu chữ và nền phụ đề).
-Mỗi tham số sẽ được xử lý theo từng giai đoạn cho toàn bộ video đã chọn (tất cả qua nhận dạng giọng nói, rồi tất cả qua
-dịch, rồi tất cả qua lồng giọng...) để model chỉ cần nạp một lần cho cả lượt chạy, thay vì nạp lại cho mỗi video.</p>
-<div id="batch_list">{batch_items}</div>
-<button type="button" id="batch_run_btn">▶ Chạy hàng loạt</button>
-<div class="status" id="batch_status"></div>
-<table id="batch_grid" style="display:none"><thead><tr id="batch_grid_head"><th>Video</th></tr></thead><tbody id="batch_grid_body"></tbody></table>
-<pre id="batch_log"></pre>
+</details>
 
 <datalist id="subtitle_palette">
   <option value="#FFFF00"><option value="#FFFFFF"><option value="#000000">
@@ -470,7 +724,7 @@ const timeline = document.getElementById('preview_time');
 const clock = document.getElementById('preview_clock');
 const frameMessage = document.getElementById('preview_message');
 const subtitleMessage = document.getElementById('subtitle_message');
-const stateIds = ['subtitle_color', 'subtitle_background_color', 'subtitle_background', 'subtitle_position', 'font_scale', 'font_style', 'voice_name', 'voice_speed',
+const stateIds = ['subtitle_color', 'subtitle_background_color', 'subtitle_background', 'subtitle_position', 'subtitle_length', 'font_scale', 'font_style', 'voice_name', 'voice_speed',
                   'voice_speed_policy', 'voice_volume', 'original_volume', 'preview_text', 'preview_time', 'output'];
 const defaults = Object.fromEntries(stateIds.map(id => [id, document.getElementById(id).value]));
 const videoStates = new Map();
@@ -666,7 +920,6 @@ async function selectPreviewVideo() {{
   }}
 }}
 videoSelect.addEventListener('change', selectPreviewVideo);
-selectPreviewVideo();
 
 const demoBtn = document.getElementById('demo_btn');
 const demoPlayer = document.getElementById('demo_player');
@@ -689,13 +942,22 @@ demoBtn.addEventListener('click', async () => {{
 
 const stopBtn = document.getElementById('stop_btn');
 stopBtn.addEventListener('click', async () => {{
-  if (!confirm('Tắt webui server? Các job đang chạy sẽ bị dừng.')) return;
+  if (!confirm('Tắt server và dừng các tác vụ đang chạy?')) return;
   stopBtn.disabled = true;
   stopBtn.textContent = 'Đang tắt...';
   try {{
-    await fetch('/shutdown', {{ method: 'POST' }});
-  }} catch (err) {{}}
-  document.body.innerHTML = '<p style="padding:2rem;font-family:sans-serif">Server đã tắt. Có thể đóng tab này.</p>';
+    const response = await fetch('/shutdown', {{ method: 'POST' }});
+    if (!response.ok) throw new Error('Không gửi được lệnh tắt server.');
+    const message = document.createElement('p');
+    message.textContent = response.status === 200
+      ? 'Server đã tắt. Có thể đóng tab này.'
+      : 'Server đang tắt. Có thể đóng tab này.';
+    document.body.replaceChildren(message);
+  }} catch (err) {{
+    document.getElementById('batch_message').textContent = 'Không xác nhận được lệnh tắt server.';
+    stopBtn.disabled = false;
+    stopBtn.textContent = '⏹ Tắt server';
+  }}
 }});
 
 const form = document.getElementById('form');
@@ -814,6 +1076,7 @@ refreshWebJobs();
 
 form.addEventListener('submit', async (e) => {{
   e.preventDefault();
+  if (form.parentElement.id !== 'form_home') return;
   selectWebJob('');
   const data = new URLSearchParams(new FormData(form));
   statusEl.textContent = 'Đang khởi chạy...';
@@ -851,118 +1114,22 @@ form.addEventListener('submit', async (e) => {{
   }}, 1500);
 }});
 
-const STAGE_ORDER = {stage_order_json};
-const STAGE_LABELS = {{preflight: 'Chuẩn bị', asr: 'Nhận dạng', translation: 'Dịch', tts_alignment: 'Lồng giọng', encode_validation: 'Ghép video'}};
-
-for (const item of document.querySelectorAll('.batch-item')) {{
-  const check = item.querySelector('.batch-check');
-  const params = item.querySelector('.batch-params');
-  check.addEventListener('change', () => params.hidden = !check.checked);
-  for (const input of item.querySelectorAll('input[type=range]')) {{
-    const out = input.nextElementSibling;
-    input.addEventListener('input', () => out.textContent = input.value);
-  }}
-}}
-
-const batchRunBtn = document.getElementById('batch_run_btn');
-const batchStatusEl = document.getElementById('batch_status');
-const batchLogEl = document.getElementById('batch_log');
-const batchGrid = document.getElementById('batch_grid');
-const batchGridHead = document.getElementById('batch_grid_head');
-const batchGridBody = document.getElementById('batch_grid_body');
-let batchPolling = null;
-
-function renderBatchGrid(videos) {{
-  batchGridHead.innerHTML = '<th>Video</th>' + STAGE_ORDER.map(s => '<th>' + STAGE_LABELS[s] + '</th>').join('');
-  batchGridBody.innerHTML = videos.map(v =>
-    '<tr data-video="' + v + '"><td>' + v + '</td>' +
-    STAGE_ORDER.map(s => '<td class="stage-cell stage-pending" data-stage="' + s + '">·</td>').join('') + '</tr>'
-  ).join('');
-  batchGrid.style.display = '';
-}}
-
-function updateBatchGrid(stages) {{
-  for (const [video, byStage] of Object.entries(stages || {{}})) {{
-    const row = batchGridBody.querySelector('tr[data-video="' + video + '"]');
-    if (!row) continue;
-    for (const [stage, state] of Object.entries(byStage)) {{
-      const cell = row.querySelector('td[data-stage="' + stage + '"]');
-      if (!cell) continue;
-      cell.className = 'stage-cell stage-' + state;
-      cell.textContent = {{pending: '·', running: '…', done: '✓', failed: '✗'}}[state] || state;
-    }}
-  }}
-}}
-
-batchRunBtn.addEventListener('click', async () => {{
-  if (batchPolling) clearInterval(batchPolling);
-  const jobs = [];
-  for (const item of document.querySelectorAll('.batch-item')) {{
-    const check = item.querySelector('.batch-check');
-    if (!check.checked) continue;
-    for (const hex of item.querySelectorAll('.subtitle-color-field input[type=text]')) {{
-      if (!hex.reportValidity()) return;
-    }}
-    jobs.push({{
-      video: item.dataset.video,
-      voice_name: item.querySelector('.batch-voice').value,
-      subtitle_position: parseFloat(item.querySelector('.batch-subpos').value),
-      subtitle_color: item.querySelector('.batch-subtitle_color').value,
-      subtitle_background_color: item.querySelector('.batch-subtitle_background_color').value,
-      subtitle_background: item.querySelector('.batch-subtitle_background').value === 'true',
-      voice_speed: parseFloat(item.querySelector('.batch-speed').value),
-      voice_volume: parseFloat(item.querySelector('.batch-vol').value),
-      original_volume: parseFloat(item.querySelector('.batch-origvol').value),
-    }});
-  }}
-  if (jobs.length === 0) {{
-    batchStatusEl.textContent = 'Chọn ít nhất một video.';
-    batchStatusEl.className = 'status err';
-    return;
-  }}
-  batchStatusEl.textContent = 'Đang khởi chạy...';
-  batchStatusEl.className = 'status';
-  batchLogEl.textContent = '';
-  renderBatchGrid(jobs.map(j => j.video));
-  const res = await fetch('/run-batch', {{ method: 'POST', headers: {{'Content-Type': 'application/json'}}, body: JSON.stringify({{jobs}}) }});
-  const payload = await res.json();
-  if (!res.ok) {{
-    batchStatusEl.textContent = 'Lỗi: ' + (payload.error || 'không rõ');
-    batchStatusEl.className = 'status err';
-    return;
-  }}
-  const jobId = payload.job_id;
-  batchStatusEl.textContent = 'Đang chạy (job ' + jobId + ')...';
-  batchPolling = setInterval(async () => {{
-    const r = await fetch('/batch-status?job=' + jobId);
-    const s = await r.json();
-    batchLogEl.textContent = s.log.join('\\n');
-    batchLogEl.scrollTop = batchLogEl.scrollHeight;
-    updateBatchGrid(s.stages);
-    if (s.done) {{
-      clearInterval(batchPolling);
-      batchStatusEl.textContent = s.success ? 'Hoàn tất. Xem file trong thư mục outputs/.' : 'Có video thất bại hoặc bị bỏ qua, xem log bên dưới.';
-      batchStatusEl.className = 'status ' + (s.success ? 'ok' : 'err');
-    }}
-  }}, 1500);
-}});
 </script>
+<script src="/batch.js"></script>
 </body>
 </html>
 """
 
 
-def subtitle_style_controls(batch=False):
+def subtitle_style_controls():
     fields = []
     for key, label, default in [('subtitle_color', 'Màu chữ phụ đề', '#FFFF00'),
                                 ('subtitle_background_color', 'Màu nền phụ đề', '#000000')]:
-        attrs = f'class="batch-{key}"' if batch else f'id="{key}" name="{key}"'
         fields.append(f'<label>{label}<div class="row subtitle-color-field">'
-                      f'<input type="color" {attrs} value="{default}" list="subtitle_palette" aria-label="{label}">'
+                      f'<input type="color" id="{key}" name="{key}" value="{default}" list="subtitle_palette" aria-label="{label}">'
                       f'<input type="text" value="{default}" pattern="#[0-9a-fA-F]{{6}}" maxlength="7" '
                       f'required aria-label="Mã HEX {label.lower()}" style="width:8rem"></div></label>')
-    attrs = 'class="batch-subtitle_background"' if batch else 'id="subtitle_background" name="subtitle_background"'
-    fields.append(f'<label>Nền phụ đề<select {attrs}><option value="true">Có nền</option>'
+    fields.append('<label>Nền phụ đề<select id="subtitle_background" name="subtitle_background"><option value="true">Có nền</option>'
                   '<option value="false">Không nền</option></select></label>')
     return ''.join(fields)
 
@@ -987,29 +1154,16 @@ def render_page():
     else:
         options = '<option value="">(không có video nào trong inputs/)</option>'
     voice_options = ''.join(
-        f'<option value="{html.escape(v)}"{" selected" if v == "Mai Anh" else ""}>{html.escape(v)}</option>'
+        f'<option value="{html.escape(v)}"{" selected" if v == DEFAULT_VOICE_NAME else ""}>{html.escape(v)}</option>'
         for v in PRESET_VOICES)
     font_style_options = ''.join(
         f'<option value="{key}"{" selected" if key == DEFAULT_FONT_KEY else ""}>{html.escape(label)}</option>'
         for key, (label, _path, _css) in FONT_CHOICES.items())
     font_css_families = {key: css for key, (_label, _path, css) in FONT_CHOICES.items()}
-    if videos:
-        batch_items = ''.join(f'''<div class="batch-item" data-video="{html.escape(v)}">
-  <label class="row"><input type="checkbox" class="batch-check"> {html.escape(v)}</label>
-  <div class="batch-params" hidden>
-    <div class="row"><label>Giọng đọc</label><select class="batch-voice">{voice_options}</select></div>
-    <div class="row"><label>Vị trí phụ đề</label><input type="range" class="batch-subpos" min="0.1" max="1" step="0.01" value="0.91"><output>0.91</output></div>
-    {subtitle_style_controls(batch=True)}
-    <div class="row"><label>Tốc độ giọng</label><input type="range" class="batch-speed" min="0.5" max="2.0" step="0.05" value="1.5"><output>1.5</output></div>
-    <div class="row"><label>Âm lượng giọng</label><input type="range" class="batch-vol" min="0" max="1" step="0.01" value="0.75"><output>0.75</output></div>
-    <div class="row"><label>Âm lượng gốc</label><input type="range" class="batch-origvol" min="0" max="1" step="0.01" value="0.18"><output>0.18</output></div>
-  </div>
-</div>''' for v in videos)
-    else:
-        batch_items = '<p class="hint">(không có video nào trong inputs/)</p>'
-    return PAGE.format(subtitle_style_controls=subtitle_style_controls(), video_options=options, voice_options=voice_options, batch_items=batch_items,
-                        stage_order_json=json.dumps(STAGE_ORDER), font_style_options=font_style_options,
-                        font_css_families_json=json.dumps(font_css_families))
+    return PAGE.format(subtitle_style_controls=subtitle_style_controls(), video_options=options, voice_options=voice_options,
+                       font_style_options=font_style_options, font_css_families_json=json.dumps(font_css_families),
+                       voice_speed=DEFAULT_VOICE_SPEED, voice_volume=DEFAULT_VOICE_VOLUME,
+                       original_volume=DEFAULT_ORIGINAL_VOLUME)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1023,7 +1177,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
-        if url.path == '/web-translation':
+        if url.path == '/batch.js':
+            body = (ROOT / 'webui_batch.js').read_bytes()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/javascript; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif url.path == '/batch-web':
+            try:
+                with jobs_lock:
+                    payload = batch_status()
+                self._send_json(200, payload)
+            except (OSError, ValueError, KeyError) as exc:
+                self._send_json(500, {'error': str(exc)})
+        elif url.path == '/web-translation':
             job_id = urllib.parse.parse_qs(url.query).get('job', [''])[0]
             try:
                 with jobs_lock:
@@ -1043,6 +1211,8 @@ class Handler(BaseHTTPRequestHandler):
                         continue
                     try:
                         metadata = json.loads(path.read_text())
+                        if metadata.get('batch'):
+                            continue
                         pending.append({'job_id': directory.name, 'output_name': metadata['output_name']})
                     except (OSError, ValueError, KeyError):
                         continue
@@ -1063,15 +1233,6 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self._send_json(200, {'log': list(job['log']), 'done': job['done'],
                                        'success': job.get('success'), 'output_name': job['output_name']})
-        elif self.path.startswith('/batch-status'):
-            job_id = self.path.split('job=', 1)[-1]
-            with jobs_lock:
-                job = jobs.get(job_id)
-                if not job:
-                    self._send_json(404, {'error': 'job không tồn tại'})
-                    return
-                self._send_json(200, {'log': list(job['log']), 'done': job['done'],
-                                       'success': job.get('success'), 'stages': job['stages']})
         elif urllib.parse.urlparse(self.path).path in ('/video-info', '/preview-frame', '/preview-subtitle'):
             self._handle_preview()
         elif self.path.startswith('/voice-demo/'):
@@ -1103,7 +1264,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header('Content-Type', 'video/mp4')
             self.send_header('Content-Length', str(target.stat().st_size))
-            self.send_header('Content-Disposition', f'attachment; filename="{target.name}"')
+            self.send_header('Content-Disposition',
+                             "attachment; filename*=UTF-8''" + urllib.parse.quote(target.name))
             self.end_headers()
             with target.open('rb') as f:
                 while chunk := f.read(1 << 20):
@@ -1139,10 +1301,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Thời điểm không hợp lệ')
                 # The duration marks the end, rather than the start of a decodable frame.
                 time = min(time, max(0, duration - .1))
-                result = subprocess.run(
+                result = run_web_command(
                     ['ffmpeg', '-v', 'error', '-noautorotate', '-ss', str(time), '-i', str(path),
                      '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1'],
-                    capture_output=True, timeout=20)
+                    timeout=20)
                 if result.returncode or not result.stdout:
                     raise RuntimeError('Không lấy được khung hình video')
                 self._send_image(result.stdout, 'image/jpeg')
@@ -1176,23 +1338,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if self.path == '/shutdown':
-            self._send_json(200, {'ok': True})
-
-            def shutdown():
-                with jobs_lock:
-                    for job in jobs.values():
-                        process = job.get('process')
-                        if process and job.get('done') is False:
-                            process.terminate()
-                os._exit(0)
-
-            threading.Timer(0.3, shutdown).start()
-            return
-        if self.path == '/run-batch':
-            self._handle_run_batch()
+            with process_lock:
+                already_stopping = stopping.is_set()
+                stopping.set()
+            if already_stopping:
+                self._send_json(202, {'ok': True})
+                return
+            try:
+                self.server.shutdown()
+                self.server.server_close()
+                stop_web_processes()
+                self._send_json(200, {'ok': True})
+            finally:
+                shutdown_finished.set()
             return
         if self.path == '/web-translation':
             self._handle_web_translation()
+            return
+        if self.path in ('/batch-web/prepare', '/batch-web/answer', '/batch-web/export'):
+            self._handle_batch()
             return
         if self.path != '/run':
             self.send_response(404)
@@ -1204,48 +1368,13 @@ class Handler(BaseHTTPRequestHandler):
         def form_get(key, default=''):
             values = parsed.get(key)
             return values[0] if values else default
-        video_name = form_get('video', '')
-        output_name = form_get('output', '').strip()
-        video_path = (INPUT_DIR / video_name).resolve()
-        if not video_name or INPUT_DIR.resolve() not in video_path.parents or not video_path.is_file():
-            self._send_json(400, {'error': 'Video đầu vào không hợp lệ'})
-            return
-        if not output_name:
-            output_name = Path(video_name).stem + '-vi.mp4'
-        if not output_name.lower().endswith('.mp4'):
-            output_name += '.mp4'
-        output_path = (OUTPUT_DIR / output_name).resolve()
-        if OUTPUT_DIR.resolve() not in output_path.parents or output_path.exists():
-            self._send_json(400, {'error': 'Tên file đầu ra không hợp lệ hoặc đã tồn tại'})
-            return
-        voice_name = form_get('voice_name', 'Mai Anh')
-        if voice_name not in PRESET_VOICES:
-            self._send_json(400, {'error': 'Giọng đọc không hợp lệ'})
-            return
-        font_style = form_get('font_style', DEFAULT_FONT_KEY)
-        if font_style not in FONT_CHOICES:
-            self._send_json(400, {'error': 'Kiểu chữ không hợp lệ'})
-            return
         try:
-            voice_speed_policy = form_get('voice_speed_policy', 'auto')
-            if voice_speed_policy not in ('auto', 'locked'):
-                raise ValueError('Chế độ nhịp đọc không hợp lệ')
-            params = {
-                'lock_voice_speed': voice_speed_policy == 'locked',
-                'subtitle_position': float(form_get('subtitle_position', '0.91')),
-                'voice_speed': float(form_get('voice_speed', '1.5')),
-                'voice_volume': float(form_get('voice_volume', '0.75')),
-                'original_volume': float(form_get('original_volume', '0.18')),
-                'voice_name': voice_name,
-                'font_scale': float(form_get('font_scale', '1.0')),
-                'font_path': FONT_CHOICES[font_style][1],
-                **parse_subtitle_style(form_get),
-            }
-        except ValueError:
-            self._send_json(400, {'error': 'Tham số không hợp lệ'})
+            video_path, output_path, output_name, params = read_job_form(form_get)
+        except (ValueError, TypeError) as exc:
+            self._send_json(400, {'error': str(exc)})
             return
 
-        translation_mode = form_get('translation_mode', 'local')
+        translation_mode = form_get('translation_mode', 'web')
         if translation_mode not in ('local', 'web'):
             self._send_json(400, {'error': 'Chế độ dịch không hợp lệ'})
             return
@@ -1256,10 +1385,7 @@ class Handler(BaseHTTPRequestHandler):
                 directory = WEB_TRANSLATION_DIR / job_id
                 try:
                     directory.mkdir(parents=True)
-                    write_json_atomic(directory / 'job.json', {
-                        'video': str(video_path), 'output': str(output_path), 'output_name': output_name,
-                        'params': {**params, 'font_path': str(params['font_path'])},
-                    })
+                    write_json_atomic(directory / 'job.json', job_metadata(video_path, output_path, output_name, params))
                 except OSError as exc:
                     self._send_json(500, {'error': f'Không lưu được tác vụ: {exc}'})
                     return
@@ -1269,24 +1395,94 @@ class Handler(BaseHTTPRequestHandler):
         thread.start()
         self._send_json(200, {'job_id': job_id})
 
+    def _json_body(self):
+        if self.headers.get_content_type() != 'application/json':
+            raise ValueError('Nội dung gửi phải là JSON.')
+        length = int(self.headers.get('Content-Length', 0))
+        if not 0 < length <= 4 * 1024 * 1024:
+            raise ValueError('Nội dung trống hoặc vượt quá 4 MB.')
+        return json.loads(self.rfile.read(length))
+
+    def _handle_batch(self):
+        try:
+            body = self._json_body()
+            with jobs_lock:
+                if stopping.is_set():
+                    raise ValueError('Server đang tắt.')
+                tasks = batch_tasks()
+                if self.path == '/batch-web/prepare':
+                    result = self._prepare_batch(body['videos'], tasks)
+                elif self.path == '/batch-web/answer':
+                    name, answer, job_id = body['video'], body['answer'], body['id']
+                    directory, meta = tasks[name]
+                    state = batch_job_status(directory, meta)['state']
+                    if directory.name != job_id or state not in ('waiting', 'repair', 'supplement'):
+                        raise ValueError('Tác vụ chưa sẵn sàng nhận bản dịch.')
+                    if not isinstance(answer, str):
+                        raise ValueError('Bản dịch không hợp lệ.')
+                    save_batch_answer(directory, state, answer)
+                    result = batch_job_status(directory, meta)
+                else:
+                    requested = body.get('retry')
+                    states = ('ready',) if requested is None else ('finish_failed',)
+                    directories = [directory for directory, meta in tasks.values()
+                                   if (requested is None or requested == directory.name)
+                                   and batch_job_status(directory, meta)['state'] in states]
+                    for directory in directories:
+                        (directory / 'progress.json').unlink(missing_ok=True)
+                        (directory / 'finish_error.json').unlink(missing_ok=True)
+                    enqueue_batch('finish', directories)
+                    result = {'count': len(directories)}
+            self._send_json(200, result)
+        except (KeyError, ValueError, TypeError, AttributeError) as exc:
+            self._send_json(400, {'error': str(exc)})
+        except OSError as exc:
+            self._send_json(500, {'error': str(exc)})
+
+    def _prepare_batch(self, forms, tasks):
+        if not isinstance(forms, list):
+            raise ValueError('Danh sách video không hợp lệ.')
+        results = {}
+        for form in forms:
+            name = form.get('video') if isinstance(form, dict) else None
+            if not isinstance(name, str) or not name or name in results:
+                continue
+            try:
+                current = tasks.get(name)
+                if current and batch_job_status(*current)['state'] not in ('prepare_failed', 'source_changed', 'completed'):
+                    raise ValueError('Video đã có tác vụ đang xử lý hoặc chờ dịch.')
+                video, output, output_name, params = read_job_form(form.get)
+                if any(other_name != name and metadata['output'] == str(output)
+                       and batch_job_status(directory, metadata)['state'] not in ('completed', 'source_changed')
+                       for other_name, (directory, metadata) in tasks.items()):
+                    raise ValueError('Tên file đầu ra đã được chọn cho video khác.')
+                directory = WEB_TRANSLATION_DIR / uuid.uuid4().hex
+                directory.mkdir(parents=True)
+                meta = job_metadata(video, output, output_name, params)
+                meta.update(batch=True, source_name=name, created_ns=time.time_ns())
+                write_json_atomic(directory / 'job.json', meta)
+                tasks[name] = directory, meta
+                enqueue_batch('prepare', [directory])
+                results[name] = {'id': directory.name}
+            except (ValueError, TypeError, OSError) as exc:
+                results[name] = {'error': str(exc)}
+        return results
+
     def _handle_web_translation(self):
         try:
-            if self.headers.get_content_type() != 'application/json':
-                raise ValueError('Nội dung gửi phải là JSON.')
-            length = int(self.headers.get('Content-Length', 0))
-            if not 0 < length <= 4 * 1024 * 1024:
-                raise ValueError('Nội dung trống hoặc vượt quá 4 MB.')
-            body = json.loads(self.rfile.read(length))
+            body = self._json_body()
             job_id, answer = body['job_id'], body['answer']
             if not isinstance(job_id, str) or not isinstance(answer, str):
                 raise ValueError('Tác vụ hoặc bản dịch không hợp lệ.')
             with jobs_lock:
                 directory = web_translation_directory(job_id)
+                meta = json.loads((directory / 'job.json').read_text())
+                if meta.get('batch'):
+                    raise ValueError('Hãy dán bản dịch trong khung của video.')
                 status = web_translation_status(job_id)
                 if status['state'] not in ('waiting', 'repair'):
                     self._send_json(409, {'error': 'Tác vụ chưa sẵn sàng nhận bản dịch.'})
                     return
-                meta = json.loads((directory / 'job.json').read_text())
                 output = Path(meta['output'])
                 if output.exists():
                     self._send_json(409, {'error': 'File đầu ra đã tồn tại.'})
@@ -1318,58 +1514,6 @@ class Handler(BaseHTTPRequestHandler):
         thread.start()
         self._send_json(200, {'job_id': job_id})
 
-    def _handle_run_batch(self):
-        length = int(self.headers.get('Content-Length', 0))
-        try:
-            body = json.loads(self.rfile.read(length).decode('utf-8', errors='replace'))
-            entries = body['jobs']
-            if not isinstance(entries, list) or not entries:
-                raise ValueError('cần ít nhất một video')
-        except (ValueError, KeyError, TypeError):
-            self._send_json(400, {'error': 'Yêu cầu hàng loạt không hợp lệ'})
-            return
-        manifest = []
-        used_outputs = set()
-        for entry in entries:
-            video_name = str(entry.get('video', ''))
-            video_path = (INPUT_DIR / video_name).resolve()
-            if not video_name or INPUT_DIR.resolve() not in video_path.parents or not video_path.is_file():
-                self._send_json(400, {'error': f'Video đầu vào không hợp lệ: {video_name}'})
-                return
-            voice_name = entry.get('voice_name', 'Mai Anh')
-            if voice_name not in PRESET_VOICES:
-                self._send_json(400, {'error': f'Giọng đọc không hợp lệ cho {video_name}'})
-                return
-            output_name = Path(video_name).stem + '-vi.mp4'
-            output_path = (OUTPUT_DIR / output_name).resolve()
-            if output_name in used_outputs or OUTPUT_DIR.resolve() not in output_path.parents or output_path.exists():
-                self._send_json(400, {'error': f'Tên file đầu ra không hợp lệ hoặc đã tồn tại cho {video_name}'})
-                return
-            used_outputs.add(output_name)
-            try:
-                manifest.append({
-                    'video': str(video_path), 'output': str(output_path), 'voice_name': voice_name,
-                    **parse_subtitle_style(entry.get),
-                    'subtitle_position': float(entry.get('subtitle_position', 0.91)),
-                    'voice_speed': float(entry.get('voice_speed', 1.5)),
-                    'voice_volume': float(entry.get('voice_volume', 0.75)),
-                    'original_volume': float(entry.get('original_volume', 0.18)),
-                })
-            except (ValueError, TypeError):
-                self._send_json(400, {'error': f'Tham số không hợp lệ cho {video_name}'})
-                return
-
-        job_id = uuid.uuid4().hex[:8]
-        manifest_path = BATCH_MANIFEST_DIR / f'{job_id}.json'
-        manifest_path.write_text(json.dumps(manifest))
-        stages = {Path(entry['video']).name: {s: 'pending' for s in STAGE_ORDER} for entry in manifest}
-        for byStage in stages.values():
-            byStage['preflight'] = 'running'
-        jobs[job_id] = {'log': [], 'done': False, 'success': None, 'stages': stages}
-        thread = threading.Thread(target=run_batch_job, args=(job_id, manifest_path, OUTPUT_DIR), daemon=True)
-        thread.start()
-        self._send_json(200, {'job_id': job_id})
-
     def log_message(self, format, *args):
         pass
 
@@ -1377,11 +1521,17 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     port = int(os.environ.get('TTVIDEO_WEBUI_PORT', '8787'))
     server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
-    print(f'Web UI: http://127.0.0.1:{port}  (Ctrl+C để dừng)')
+    print(f'Web UI: http://127.0.0.1:{server.server_port}  (Ctrl+C để dừng)')
     try:
-        server.serve_forever()
+        server.serve_forever(poll_interval=0.1)
     except KeyboardInterrupt:
         pass
+    finally:
+        if stopping.is_set():
+            shutdown_finished.wait()
+        else:
+            server.server_close()
+            stop_web_processes()
 
 
 if __name__ == '__main__':

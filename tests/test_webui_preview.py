@@ -1,11 +1,15 @@
 """Exercise the preview HTTP boundary with real, tiny video fixtures; no models."""
 import io
 import json
+import os
 from pathlib import Path
+import select
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 import urllib.error
@@ -123,53 +127,206 @@ class PreviewTests(unittest.TestCase):
 
     def test_frame_failure_is_reported(self):
         webui.probe_video_info((self.root / 'wide.mp4').resolve())
-        with patch.object(webui.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, b'', b'failed')):
+        with patch.object(webui, 'run_web_command', return_value=subprocess.CompletedProcess([], 1, b'', b'failed')):
             status, _, body = self.request('/preview-frame', name='wide.mp4')
         self.assertEqual(status, 500)
         self.assertIn('Không lấy được', json.loads(body)['error'])
 
-    def test_batch_submission_preserves_each_style_and_defaults_to_speed_1_5(self):
-        captured = []
-        finished = threading.Event()
-        def capture(job_id, manifest_path, output_dir):
-            captured.extend(json.loads(manifest_path.read_text()))
-            finished.set()
-        entries = [dict(video='wide.mp4', subtitle_color='#112233',
-                        subtitle_background_color='#445566', subtitle_background=False),
-                   dict(video='tall.mp4')]
-        request = urllib.request.Request(self.base + '/run-batch',
-            data=json.dumps(dict(jobs=entries)).encode(), headers={'Content-Type': 'application/json'})
-        with tempfile.TemporaryDirectory() as directory, \
-                patch.object(webui, 'BATCH_MANIFEST_DIR', Path(directory)), \
-                patch.object(webui, 'OUTPUT_DIR', Path(directory)), \
-                patch.object(webui, 'run_batch_job', side_effect=capture):
-            with urllib.request.urlopen(request) as response:
-                self.assertEqual(response.status, 200)
-            self.assertTrue(finished.wait(timeout=2))
-        self.assertEqual(captured[0]['subtitle_color'], '#112233')
-        self.assertEqual(captured[0]['subtitle_background_color'], '#445566')
-        self.assertIs(captured[0]['subtitle_background'], False)
-        self.assertEqual(captured[1]['subtitle_color'], '#FFFF00')
-        self.assertEqual(captured[1]['subtitle_background_color'], '#000000')
-        self.assertIs(captured[1]['subtitle_background'], True)
-        self.assertTrue(all(entry['voice_speed'] == 1.5 for entry in captured))
+    def test_shutdown_releases_port_and_stops_active_video_processes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / 'stage-port'
+            probe = root / 'ffprobe'
+            probe.write_text(
+                '#!/usr/bin/env python3\n'
+                'import socket, subprocess, sys, time\n'
+                'from pathlib import Path\n'
+                'with socket.create_server(("127.0.0.1", 0)) as server:\n'
+                '    subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"],\n'
+                '                     pass_fds=(server.fileno(),))\n'
+                f'    marker = Path({str(marker)!r})\n'
+                '    marker.with_suffix(".tmp").write_text(str(server.getsockname()[1]))\n'
+                '    marker.with_suffix(".tmp").replace(marker)\n'
+                '    time.sleep(10)\n')
+            probe.chmod(0o755)
+            env = dict(os.environ, TTVIDEO_WEBUI_PORT='0', PATH=str(root) + os.pathsep + os.environ['PATH'])
+            command = [
+                sys.executable, '-u', '-c',
+                'from pathlib import Path; import sys, webui; '
+                'webui.INPUT_DIR, webui.OUTPUT_DIR = map(Path, sys.argv[1:]); webui.main()',
+                str(self.root), str(root),
+            ]
+            with subprocess.Popen(command, cwd=webui.ROOT, env=env, text=True, stdout=subprocess.PIPE) as server:
+                try:
+                    self.assertTrue(select.select([server.stdout], [], [], 5)[0], 'Web UI did not start')
+                    base = server.stdout.readline().split()[2]
+                    data = urllib.parse.urlencode(dict(video='wide.mp4', translation_mode='local')).encode()
+                    with urllib.request.urlopen(base + '/run', data=data, timeout=3) as response:
+                        self.assertEqual(response.status, 200)
+                    deadline = time.monotonic() + 4
+                    while not marker.is_file() and time.monotonic() < deadline:
+                        time.sleep(.025)
+                    self.assertTrue(marker.is_file(), 'Video probe did not start')
+                    stage_port = int(marker.read_text())
+                    with socket.create_connection(('127.0.0.1', stage_port), timeout=1):
+                        pass
 
-    def test_single_submission_defaults_to_speed_1_5_and_enabled_background(self):
+                    with urllib.request.urlopen(base + '/shutdown', data=b'', timeout=3) as response:
+                        self.assertEqual(response.status, 200)
+                        self.assertTrue(json.load(response)['ok'])
+                    web_port = urllib.parse.urlsplit(base).port
+                    for port in (web_port, stage_port):
+                        with self.assertRaises(ConnectionRefusedError):
+                            socket.create_connection(('127.0.0.1', port), timeout=1)
+                    self.assertEqual(server.wait(timeout=5), 0)
+                    with webui.ThreadingHTTPServer(('127.0.0.1', web_port), webui.Handler):
+                        pass
+                finally:
+                    if server.poll() is None:
+                        server.kill()
+
+    def test_batch_endpoints_are_removed_from_web_ui(self):
+        self.assertEqual(self.request('/batch-status')[0], 404)
+        with self.assertRaises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(self.base + '/run-batch', data=b'{}')
+        self.assertEqual(exc.exception.code, 404)
+
+    def test_web_batch_checks_answers_separately_and_exports_only_ready_videos(self):
+        def post(action, body):
+            req = urllib.request.Request(f'{self.base}/batch-web/{action}',
+                                         data=json.dumps(body).encode(),
+                                         headers={'Content-Type': 'application/json'})
+            try:
+                with urllib.request.urlopen(req) as response:
+                    return response.status, json.load(response)
+            except urllib.error.HTTPError as error:
+                return error.code, json.load(error)
+
+        def status(video, expected):
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                code, _, body = self.request('/batch-web')
+                self.assertEqual(code, 200)
+                task = json.loads(body).get(video)
+                if task and task['state'] == expected:
+                    return task
+                time.sleep(.025)
+            self.fail(f'{video}: expected {expected}, found {task}')
+
+        def prepare(job_id, video, output, params, *, web_phase):
+            if video.name == 'tall.mp4' and not allow_tall.is_set():
+                webui.jobs[job_id]['log'].append('Lỗi nhận dạng thử nghiệm')
+                return
+            webui.write_json_atomic(cache / job_id / 'checkpoint.json', {
+                'segments': [{'text': '你好'}, {'text': '再见'}],
+                'prompt': job_id,
+                'video_signature': webui.video_signature(video),
+            })
+
+        def export(command, **kwargs):
+            directories = [Path(path) for path in command[4:]]
+            exported.append([path.name for path in directories])
+            for path in directories:
+                if path.name == tall and not (path / 'tested_repair').is_file():
+                    webui.write_json_atomic(path / 'repair.json', {
+                        'id': 1, 'request_id': 'r1', 'translation': 'Xin chào', 'prompt': 'Sửa đoạn 1',
+                    })
+                    (path / 'tested_repair').touch()
+                else:
+                    webui.write_json_atomic(path / 'completed.json', True)
+            return subprocess.CompletedProcess(command, 0, '', '')
+
+        def answer(video, job_id, request_id, **lines):
+            payload = json.dumps({'request_id': request_id, 'translations': [
+                {'id': int(key.removeprefix('id')), 'translation': value} for key, value in lines.items()
+            ]})
+            return post('answer', {'video': video, 'id': job_id, 'answer': payload})
+
+        allow_tall = threading.Event()
+        exported = []
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            with (
+                patch.object(webui, 'WEB_TRANSLATION_DIR', cache),
+                patch.object(webui, 'OUTPUT_DIR', cache),
+                patch.object(webui, 'run_job', side_effect=prepare),
+                patch.object(webui, 'run_web_command', side_effect=export),
+            ):
+                code, created = post('prepare', {'videos': [
+                    {'video': 'wide.mp4', 'output': 'wide-vi', 'voice_speed': 1.3, 'subtitle_length': 'auto'},
+                    {'video': 'tall.mp4', 'output': 'tall-vi', 'voice_speed': 1.6},
+                    {'video': 'missing.mp4'},
+                ]})
+                self.assertEqual(code, 200)
+                self.assertIn('error', created['missing.mp4'])
+                wide = status('wide.mp4', 'waiting')['id']
+                self.assertEqual(status('tall.mp4', 'prepare_failed')['message'], 'Lỗi nhận dạng thử nghiệm')
+                allow_tall.set()
+                code, retry = post('prepare', {'videos': [{'video': 'tall.mp4'}]})
+                self.assertEqual(code, 200)
+                tall = retry['tall.mp4']['id']
+                self.assertNotEqual(tall, created['tall.mp4']['id'])
+                status('tall.mp4', 'waiting')
+                self.assertEqual(answer('wide.mp4', wide, tall, id1='Xin chào')[0], 400)
+                code, partial = answer('wide.mp4', wide, wide, id1='Xin chào')
+                self.assertEqual((code, partial['state']), (200, 'supplement'))
+                missing_prompt = json.loads((cache / wide / 'supplement.json').read_text())['request_id']
+                self.assertEqual(answer('wide.mp4', wide, missing_prompt, id2='Tạm biệt')[1]['state'], 'ready')
+                self.assertEqual(status('wide.mp4', 'ready')['params']['voice_speed'], 1.3)
+                self.assertEqual(post('export', {})[1]['count'], 1)
+                status('wide.mp4', 'completed')
+                status('tall.mp4', 'waiting')
+                self.assertEqual(answer('tall.mp4', tall, tall, id1='Xin chào', id2='Tạm biệt')[1]['state'], 'ready')
+                self.assertEqual(post('export', {})[1]['count'], 1)
+                status('tall.mp4', 'repair')
+                self.assertEqual(answer('tall.mp4', tall, 'r1', id1='Xin chào')[0], 400)
+                self.assertEqual(answer('tall.mp4', tall, 'r1', id1='Chào bạn')[1]['state'], 'ready')
+                self.assertEqual(json.loads((cache / tall / 'translations.json').read_text()), ['Chào bạn', 'Tạm biệt'])
+                self.assertEqual(post('export', {})[1]['count'], 1)
+                status('tall.mp4', 'completed')
+                for queue in webui.batch_queues.values():
+                    queue.join()
+                self.assertEqual(exported, [[wide], [tall], [tall]])
+
+    def test_web_translation_defaults_are_saved_and_restored(self):
         submitted = {}
-        finished = threading.Event()
-        def capture(job_id, video_path, output_path, params):
-            submitted.update(params)
-            finished.set()
-        with patch.object(webui, 'run_job', side_effect=capture):
+        ready = threading.Event()
+
+        def capture(job_id, video_path, output_path, params, *, web_phase):
+            submitted[web_phase] = params
+            ready.set()
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(webui, 'WEB_TRANSLATION_DIR', Path(directory)), \
+                patch.object(webui, 'run_job', side_effect=capture):
             data = urllib.parse.urlencode(dict(video='wide.mp4', output='default-preview-test.mp4')).encode()
             with urllib.request.urlopen(self.base + '/run', data=data) as response:
+                job_id = json.load(response)['job_id']
+            self.addCleanup(webui.jobs.pop, job_id, None)
+            self.assertTrue(ready.wait(timeout=2))
+            params = submitted['prepare']
+            self.assertEqual(params['voice_name'], 'Xuân Vĩnh')
+            self.assertEqual(params['voice_speed'], 1.2)
+            self.assertEqual(params['voice_volume'], 1.0)
+            self.assertEqual(params['original_volume'], .07)
+            self.assertEqual(params['subtitle_length'], '4')
+            self.assertIs(params['lock_voice_speed'], False)
+            self.assertEqual(params['subtitle_color'], '#FFFF00')
+            self.assertEqual(params['subtitle_background_color'], '#000000')
+            self.assertIs(params['subtitle_background'], True)
+
+            ready.clear()
+            webui.jobs.pop(job_id)
+            checkpoint = Path(directory, job_id, 'checkpoint.json')
+            checkpoint.write_text(json.dumps({'segments': [{}], 'prompt': 'Prompt mẫu'}))
+            answer = json.dumps({'request_id': job_id, 'translations': [{'id': 1, 'translation': 'Xin chào'}]})
+            request = urllib.request.Request(self.base + '/web-translation',
+                data=json.dumps({'job_id': job_id, 'answer': answer}).encode(),
+                headers={'Content-Type': 'application/json'})
+            with urllib.request.urlopen(request) as response:
                 self.assertEqual(response.status, 200)
-            self.assertTrue(finished.wait(timeout=2))
-        self.assertEqual(submitted['voice_speed'], 1.5)
-        self.assertIs(submitted['lock_voice_speed'], False)
-        self.assertEqual(submitted['subtitle_color'], '#FFFF00')
-        self.assertEqual(submitted['subtitle_background_color'], '#000000')
-        self.assertIs(submitted['subtitle_background'], True)
+            self.assertTrue(ready.wait(timeout=2))
+            self.assertEqual(submitted['finish'], {**params, 'font_path': str(params['font_path'])})
 
     def test_submit_keeps_selected_parameters_and_never_uses_sample_text(self):
         submitted = {}
@@ -179,6 +336,7 @@ class PreviewTests(unittest.TestCase):
             finished.set()
         data = urllib.parse.urlencode(dict(video='wide.mp4', output='preview-test-output.mp4',
             subtitle_position='.72', font_scale='1.5', font_style='arial_bold',
+            translation_mode='local', subtitle_length='auto',
             subtitle_color='#ABCDEF', subtitle_background_color='#112233', subtitle_background='false',
             voice_speed='1.7', voice_speed_policy='locked', voice_volume='.6', original_volume='.2', voice_name='Mai Anh',
             preview_text='Không đưa câu này vào video')).encode()
@@ -188,12 +346,14 @@ class PreviewTests(unittest.TestCase):
             self.assertTrue(finished.wait(timeout=2))
             self.assertTrue(run.called)
         self.assertEqual(submitted['subtitle_position'], .72)
+        self.assertEqual(submitted['subtitle_length'], 'auto')
         self.assertEqual(submitted['font_scale'], 1.5)
         self.assertEqual(submitted['font_path'], webui.FONT_CHOICES['arial_bold'][1])
         self.assertEqual(submitted['subtitle_color'], '#ABCDEF')
         self.assertEqual(submitted['subtitle_background_color'], '#112233')
         self.assertIs(submitted['subtitle_background'], False)
         self.assertEqual(submitted['voice_speed'], 1.7)
+        self.assertEqual(submitted['voice_name'], 'Mai Anh')
         self.assertIs(submitted['lock_voice_speed'], True)
         self.assertEqual(submitted['voice_volume'], .6)
         self.assertEqual(submitted['original_volume'], .2)

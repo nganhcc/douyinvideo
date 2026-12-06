@@ -1,4 +1,6 @@
 import json
+from pathlib import Path
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -35,3 +37,44 @@ class WebTranslationTests(unittest.TestCase):
         shorten.assert_not_called()
         self.assertEqual(caught.exception.segment_id, 1)
         self.assertEqual(caught.exception.target_words, 3)
+
+    def test_web_export_retry_reuses_rendered_audio_after_encode_failure(self):
+        def synthesize(job, worker):
+            voice = job.temp / 'voice.wav'
+            caption = job.temp / 'caption.png'
+            voice.touch()
+            caption.touch()
+            job.clips = [(voice, [(caption, 0, 1)], 0, 1)]
+
+        def encode(job, *, candidate_dir, publish_record):
+            self.assertTrue(all(clip[0].is_file() for clip in job.clips))
+            if not failures:
+                failures.append('encode')
+                job.fail(RuntimeError('Ghép video thất bại'))
+            else:
+                job.output.touch()
+
+        failures = []
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            task = root / 'task'
+            task.mkdir()
+            source, output = root / 'source.mp4', root / 'output.mp4'
+            source.touch()
+            translate_video.write_json_atomic(task / 'checkpoint.json', {
+                'segments': [{}], 'video_signature': translate_video.video_signature(source),
+            })
+            translate_video.write_json_atomic(task / 'translations.json', ['Xin chào'])
+            with (
+                patch.object(translate_video, 'probe_job'),
+                patch.object(translate_video, 'tts_job', side_effect=synthesize) as tts,
+                patch.object(translate_video, 'encode_job', side_effect=encode),
+            ):
+                for _ in range(2):
+                    job = translate_video.Job(source, output, .91)
+                    job.web_translation = task
+                    translate_video.web_export(job, None)
+                tts.assert_called_once()
+            self.assertTrue(output.is_file())
+            self.assertTrue((task / 'completed.json').is_file())
+            self.assertFalse((task / 'render').exists())

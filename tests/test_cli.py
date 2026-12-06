@@ -495,7 +495,7 @@ class SuccessTests(unittest.TestCase):
             root = Path(directory)
             video, output, model = root / 'video.mp4', root / 'result.mp4', root / 'model.bin'
             model.touch()
-            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=22050,volume=0.01', '-t', '5', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=size=200x240:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=22050,volume=0.01', '-t', '5', '-c:v', 'mpeg4', '-c:a', 'aac', str(video)], check=True)
             fake_bin = root / 'bin'
             fake_bin.mkdir()
             whisper = fake_bin / 'whisper-cli'
@@ -522,25 +522,22 @@ class SuccessTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(output.is_file())
             subprocess.run(['ffmpeg', '-v', 'error', '-i', str(output), '-f', 'null', '-'], check=True)
-            frames = []
-            for second in (0.4, 1.2):
-                image = subprocess.check_output(['ffmpeg', '-v', 'error', '-ss', str(second), '-i', str(output), '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-'])
-                frames.append(image)
-            self.assertNotEqual(frames[0], frames[1])
             # One continuous fake voice lasts ~1.33 s, starting at 0.2 s.
-            # The first four-word display ends near 0.42 s on a 10 fps video.
+            # Both lines of the first display hold 13 of the 24 syllables.
+            # The first frame of the second display is therefore at 1.0 s.
             from PIL import Image
             import io
             masks = []
-            for second in (0.4, 0.5, 0.6):
+            for second in (0.4, 0.9, 1.0, 1.1):
                 data = subprocess.check_output(['ffmpeg', '-v', 'error', '-ss', str(second), '-i', str(output), '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-'])
                 picture = Image.open(io.BytesIO(data)).convert('RGB')
                 masks.append({(x, y) for y in range(picture.height) for x in range(picture.width)
                               if (lambda p: p[0] > 170 and p[1] > 140 and p[2] < 100)(picture.getpixel((x, y)))})
             self.assertTrue(all(masks))
-            self.assertGreater(len(masks[0] ^ masks[1]), 20)
-            self.assertLess(len(masks[1] ^ masks[2]), 20)
-            # Many short displays must not multiply the synthesized audio.
+            self.assertLess(len(masks[0] ^ masks[1]), 20)
+            self.assertGreater(len(masks[1] ^ masks[2]), 20)
+            self.assertLess(len(masks[2] ^ masks[3]), 20)
+            # The displays share a single synthesized audio clip.
             import numpy as np
             decoded = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', str(output), '-vn', '-ac', '1', '-ar', '22050', '-f', 'f32le', '-'])
             active = np.flatnonzero(np.abs(np.frombuffer(decoded, dtype='<f4')) > .01)
