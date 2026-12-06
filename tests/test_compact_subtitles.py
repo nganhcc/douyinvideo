@@ -19,7 +19,7 @@ class CompactSubtitleTests(unittest.TestCase):
                 for bottom in (height - round(height * .09), round(height * .78)):
                     for text in ('Cấp độ điện ảnh', '95 phút điện ảnh', 'ĐẶC BIỆT QUAN TRỌNG'):
                         with self.subTest(size=(width, height), bottom=bottom, text=text):
-                            chunks = video.subtitle_chunks(text, width, height, temp, 0, bottom)
+                            chunks = video.subtitle_chunks(text, width, height)
                             self.assertEqual(chunks, [text])
                             path = temp / 'render.png'
                             video.subtitle_image(chunks[0], width, height, path, bottom)
@@ -49,19 +49,38 @@ class CompactSubtitleTests(unittest.TestCase):
                 previous = max(16, round(height * .045))
                 self.assertLessEqual(abs(video.subtitle_font_size(height) - previous / 2), .5)
 
-    def test_short_displays_preserve_all_text_on_all_aspect_ratios(self):
+    def test_displays_preserve_all_text_and_fit_two_lines_on_all_aspect_ratios(self):
         with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'render.png'
+            long_text = ' '.join(['Nghiêng'] * 20)
             for size in ((240, 320), (320, 240), (240, 240)):
                 for text in ('Việt Nam', 'Hôm nay trời rất đẹp',
                              'Trí tuệ nhân tạo giúp chúng ta làm việc.',
-                             'Một hai ba bốn năm sáu bảy tám chín'):
+                             'Một hai ba bốn năm sáu bảy tám chín', long_text):
                     with self.subTest(size=size, text=text):
                         bottom = size[1] - round(size[1] * .09)
-                        chunks = video.subtitle_chunks(text, *size, Path(directory), 0, bottom)
+                        chunks = video.subtitle_chunks(text, *size)
                         self.assertEqual(' '.join(chunks), text)
-                        self.assertTrue(all(1 <= len(chunk.split()) <= 4 for chunk in chunks))
-                        if len(text.split()) >= 6:
-                            self.assertTrue(all(3 <= len(chunk.split()) <= 4 for chunk in chunks))
+                        if text == long_text:
+                            self.assertGreater(len(chunks), 1)
+                        for chunk in chunks:
+                            video.subtitle_image(chunk, *size, path, bottom)
+                        for chunk, following in zip(chunks, chunks[1:]):
+                            next_word = following.split()[0]
+                            with self.assertRaisesRegex(RuntimeError, 'Phụ đề không vừa hai dòng'):
+                                video.subtitle_image(f'{chunk} {next_word}', *size, path, bottom)
+
+    def test_more_than_four_syllables_show_together_if_they_fit(self):
+        text = 'Một hai ba bốn năm sáu bảy tám chín'
+        self.assertEqual(video.subtitle_chunks(text, 640, 480), [text])
+
+    def test_four_syllable_limit_also_respects_the_two_line_limit(self):
+        text = 'Một hai ba bốn năm sáu bảy tám chín'
+        self.assertEqual(video.subtitle_chunks(text, 640, 480, max_syllables=4),
+                         ['Một hai ba', 'bốn năm sáu', 'bảy tám chín'])
+        text = 'Nghiêng Nghiêng Nghiêng Nghiêng'
+        self.assertEqual(video.subtitle_chunks(text, 104, 576, max_syllables=4),
+                         ['Nghiêng Nghiêng', 'Nghiêng Nghiêng'])
 
     def test_single_display_needs_no_split(self):
         self.assertEqual(video.align_subtitle_chunks(['Xin chào'], 1.2), [0.0, 1.2])

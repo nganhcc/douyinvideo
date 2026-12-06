@@ -40,15 +40,16 @@ class SubtitleStyleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'source.mp4'
             source.touch()
-            for flags, expected in [([], ('#FFFF00', '#000000', True)),
+            for flags, expected in [([], ('#FFFF00', '#000000', True, None)),
                     (['--subtitle-color', '#112233', '--subtitle-background-color', '#AABBCC',
-                      '--no-subtitle-background'], ('#112233', '#AABBCC', False))]:
+                      '--no-subtitle-background', '--subtitle-length', '4'], ('#112233', '#AABBCC', False, 4))]:
                 with self.subTest(flags=flags), patch.object(sys, 'argv', ['translate_video.py', str(source), *flags]), \
                         patch.object(video, 'run_batch_jobs') as run:
                     self.assertEqual(video.main(), 0)
                     job = run.call_args.args[0][0]
                     self.assertEqual(job.voice_speed, 1.5)
-                    self.assertEqual((job.subtitle_color, job.subtitle_background_color, job.subtitle_background), expected)
+                    self.assertEqual((job.subtitle_color, job.subtitle_background_color, job.subtitle_background,
+                                      job.subtitle_max_syllables), expected)
 
     def test_manifest_inherits_cli_style_and_allows_per_video_overrides(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -68,10 +69,15 @@ class SubtitleStyleTests(unittest.TestCase):
             self.assertEqual(first.subtitle_background_color, '#112233')
             self.assertEqual(second.subtitle_background_color, '#112233')
 
-    def test_page_renders_color_controls_and_new_speed_default(self):
+    def test_page_renders_single_video_settings_with_new_defaults(self):
         with patch.object(webui, 'list_videos', return_value=['clip.mp4']):
             page = webui.render_page()
         self.assertIn('id="subtitle_color"', page)
-        self.assertIn('class="batch-subtitle_background"', page)
-        self.assertIn('value="1.5"', page)
-        self.assertNotIn('value="1.3"', page)
+        self.assertIn('<option value="web" selected>Dịch qua web</option>', page)
+        self.assertIn('<option value="Xuân Vĩnh" selected>Xuân Vĩnh</option>', page)
+        self.assertIn('<option value="4" selected>Tối đa 4 chữ</option>', page)
+        self.assertIn('<option value="auto">Tự gom chữ vừa tối đa 2 dòng</option>', page)
+        self.assertRegex(page, r'id="voice_speed"[^>]+value="1\.2"')
+        self.assertRegex(page, r'id="voice_volume"[^>]+value="1\.0"')
+        self.assertRegex(page, r'id="original_volume"[^>]+value="0\.07"')
+        self.assertNotIn('Xử lý hàng loạt', page)

@@ -156,7 +156,7 @@ def web_translation_prompt(request_id, segments, *, repair=None):
     )
 
 
-def parse_web_translation(answer, request_id, target_ids):
+def parse_web_translation(answer, request_id, target_ids, *, allow_incomplete=False):
     answer = answer.strip()
     fence = re.fullmatch(r'```(?:json)?[ \t]*\r?\n(.*?)\r?\n```', answer, re.DOTALL | re.IGNORECASE)
     if fence:
@@ -167,7 +167,8 @@ def parse_web_translation(answer, request_id, target_ids):
         raise ValueError(f'JSON không hợp lệ ({exc})') from exc
     if not isinstance(payload, dict) or payload.get('request_id') != request_id:
         raise ValueError('Mã yêu cầu trong JSON không khớp với prompt đang hiển thị.')
-    items, error = _translation_items(json.dumps(payload.get('translations')), target_ids)
+    items, error = _translation_items(json.dumps(payload.get('translations')), target_ids,
+                                      allow_missing=allow_incomplete)
     if error:
         raise ValueError(error)
     return items
@@ -219,7 +220,7 @@ def ollama_model_name():
 _HAN = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]')
 
 
-def _translation_items(answer, target_ids):
+def _translation_items(answer, target_ids, *, allow_missing=False):
     result = json.loads(answer, object_pairs_hook=unique_json_object)
     if isinstance(result, dict):
         if not all(key.isascii() and key.isdecimal() and str(int(key)) == key for key in result):
@@ -249,7 +250,7 @@ def _translation_items(answer, target_ids):
         else:
             accepted[identifier] = text.strip()
     missing = target_ids - seen
-    if missing:
+    if missing and (not allow_missing or not accepted):
         problems.append(f'thiếu ID {", ".join(map(str, sorted(missing)))}')
     return accepted, ', '.join(dict.fromkeys(problems))
 
@@ -531,36 +532,46 @@ def validate_subtitle_style(color, background_color, background):
         raise ValueError('Bật/tắt nền phụ đề phải là boolean')
 
 
-def subtitle_image(text, width, height, output, bottom, font_scale=1.0, font_path=None, subtitle_color='#FFFF00', subtitle_background_color='#000000', subtitle_background=True):
-    """bottom: toa do pixel Y co dinh (tu config nguoi dung) cho mep duoi khoi
-    phu de Viet; khong con suy ra tu vi tri phu de Trung quan sat qua OCR."""
-    from PIL import Image, ImageDraw, ImageFont
-    validate_subtitle_style(subtitle_color, subtitle_background_color, subtitle_background)
+def subtitle_geometry(width, height, font_scale, font_path, subtitle_background):
+    from PIL import ImageFont
+
     font_path = font_path or os.environ.get('TTVIDEO_FONT', '/System/Library/Fonts/Supplemental/Verdana Bold.ttf')
     font = ImageFont.truetype(font_path, subtitle_font_size(height, font_scale))
+    padding = max(2, round(font.size * .25)) if subtitle_background else 0
+    return font, padding, width * .88 - padding * 2
+
+
+def subtitle_lines(text, font, max_width):
+    def fits(line):
+        left, _, right, _ = font.getbbox(line.upper(), anchor='mt', stroke_width=2)
+        return right - left <= max_width
+
+    line = ''
+    for word in text.split():
+        candidate = f'{line} {word}' if line else word
+        if fits(candidate):
+            line = candidate
+            continue
+        if not line or not fits(word):
+            raise RuntimeError('Phụ đề có từ quá dài để vừa khung')
+        yield line
+        line = word
+    if line:
+        yield line
+
+
+def subtitle_image(text, width, height, output, bottom, font_scale=1.0, font_path=None, subtitle_color='#FFFF00', subtitle_background_color='#000000', subtitle_background=True):
+    """Render the Vietnamese subtitle with its lower edge at pixel Y `bottom`."""
+    from PIL import Image, ImageDraw
+
+    validate_subtitle_style(subtitle_color, subtitle_background_color, subtitle_background)
+    font, padding, max_width = subtitle_geometry(width, height, font_scale, font_path, subtitle_background)
+    lines = [line.upper() for line in subtitle_lines(text, font, max_width)] or ['']
+    if len(lines) > 2:
+        raise RuntimeError('Phụ đề không vừa hai dòng')
     image = Image.new('RGBA', (width, height))
     draw = ImageDraw.Draw(image)
-    padding = max(2, round(font.size * .25)) if subtitle_background else 0
-    max_width = width * .88 - padding * 2
-    def line_box(line):
-        return draw.textbbox((0, 0), line, font=font, anchor='mt', stroke_width=2)
-
-    def line_width(line):
-        box = line_box(line)
-        return box[2] - box[0]
-
-    lines = ['']
-    for word in text.upper().split():
-        candidate = (lines[-1] + ' ' + word).strip()
-        if line_width(candidate) > max_width:
-            if not lines[-1]:
-                raise RuntimeError('Phụ đề có từ quá dài để vừa khung')
-            lines.append(word)
-        else:
-            lines[-1] = candidate
-    if len(lines) > 2 or any(line_width(line) > max_width for line in lines):
-        raise RuntimeError('Phụ đề không vừa hai dòng')
-    boxes = [line_box(line) for line in lines]
+    boxes = [font.getbbox(line, anchor='mt', stroke_width=2) for line in lines]
     # Font metrics reserve room consistently across the whole utterance;
     # actual glyph boxes include accents and the outline at this font size.
     ascent, descent = font.getmetrics()
@@ -591,25 +602,23 @@ def subtitle_image(text, width, height, output, bottom, font_scale=1.0, font_pat
     image.save(output)
 
 
-def subtitle_chunks(text, width, height, temp, index, bottom, font_scale=1.0, font_path=None, subtitle_color='#FFFF00', subtitle_background_color='#000000', subtitle_background=True):
-    # Balance short displays (e.g. 9 syllables -> 3/3/3), without changing speech.
+def subtitle_chunks(text, width, height, font_scale=1.0, font_path=None, subtitle_background=True, *, max_syllables=None):
+    font, _, max_width = subtitle_geometry(width, height, font_scale, font_path, subtitle_background)
+    if max_syllables is None:
+        lines = list(subtitle_lines(text, font, max_width))
+        return [' '.join(lines[start:start + 2]) for start in range(0, len(lines), 2)]
+
+    words = text.split()
     chunks = []
-    remaining = text.split()
-    candidate_path = temp / f'caption-{index}-candidate.png'
-    while remaining:
-        count = math.ceil(len(remaining) / math.ceil(len(remaining) / 4))
-        while True:
-            candidate = ' '.join(remaining[:count])
-            try:
-                subtitle_image(candidate, width, height, candidate_path, bottom, font_scale, font_path, subtitle_color, subtitle_background_color, subtitle_background)
-            except RuntimeError as exc:
-                if str(exc) != 'Phụ đề không vừa hai dòng' or count == 1:
-                    raise
-                count -= 1
-            else:
-                break
-        chunks.append(candidate)
-        remaining = remaining[count:]
+    start = 0
+    while start < len(words):
+        remaining = len(words) - start
+        # Balance short displays so a 9-syllable phrase can appear as 3/3/3.
+        count = math.ceil(remaining / math.ceil(remaining / max_syllables))
+        lines = list(subtitle_lines(' '.join(words[start:start + count]), font, max_width))
+        chunk = ' '.join(lines[:2])
+        chunks.append(chunk)
+        start += len(chunk.split())
     return chunks
 
 
@@ -672,7 +681,7 @@ class Job:
     for the whole batch), so the per-video state has to survive between
     those stage calls instead of living on a call stack.
     """
-    def __init__(self, video, output, subtitle_position, voice_speed=1.5, voice_volume=0.75, original_volume=0.18, voice_name='Mai Anh', font_scale=1.0, font_path=None, subtitle_color='#FFFF00', subtitle_background_color='#000000', subtitle_background=True, *, recover=False, lock_voice_speed=False):
+    def __init__(self, video, output, subtitle_position, voice_speed=1.5, voice_volume=0.75, original_volume=0.18, voice_name='Mai Anh', font_scale=1.0, font_path=None, subtitle_color='#FFFF00', subtitle_background_color='#000000', subtitle_background=True, *, recover=False, lock_voice_speed=False, subtitle_max_syllables=None):
         self.video = video
         self.output = output
         self.subtitle_position = subtitle_position
@@ -687,6 +696,7 @@ class Job:
         self.subtitle_color = subtitle_color
         self.subtitle_background_color = subtitle_background_color
         self.subtitle_background = subtitle_background
+        self.subtitle_max_syllables = subtitle_max_syllables
         self.font_path = font_path
         self.timing = PipelineTiming(video.name)
         self.temp = None
@@ -1034,16 +1044,17 @@ def tts_job(job, tts_worker):
             segment = job.segments[index]
             end = start + voice_duration
             try:
-                chunks = subtitle_chunks(line.text, width, height, temp, index, subtitle_bottom, *style)
+                chunks = subtitle_chunks(line.text, width, height, job.font_scale, job.font_path,
+                                         job.subtitle_background, max_syllables=job.subtitle_max_syllables)
+                boundaries = align_subtitle_chunks(chunks, voice_duration)
+                cues = []
+                for number, chunk in enumerate(chunks):
+                    cue_start, cue_end = start + boundaries[number], start + boundaries[number + 1]
+                    caption = temp / f'caption-{index}-{number}.png'
+                    subtitle_image(chunk, width, height, caption, subtitle_bottom, *style)
+                    cues.append((caption, cue_start, cue_end))
             except RuntimeError as exc:
                 raise RuntimeError(f'Phụ đề {line.source_range}: {exc}') from exc
-            boundaries = align_subtitle_chunks(chunks, voice_duration)
-            cues = []
-            for number, chunk in enumerate(chunks):
-                cue_start, cue_end = start + boundaries[number], start + boundaries[number + 1]
-                caption = temp / f'caption-{index}-{number}.png'
-                subtitle_image(chunk, width, height, caption, subtitle_bottom, *style)
-                cues.append((caption, cue_start, cue_end))
             clips.append((line.voice, cues, start, end))
             source_ids = ','.join(map(str, segment['source_ids']))
             print(f'Đoạn {index + 1} nguồn {line.source_range} (mảnh {source_ids}): '
@@ -1096,12 +1107,12 @@ def write_subtitle_timeline(job):
     return manifest
 
 
-def encode_job(job):
+def encode_job(job, *, candidate_dir=None, publish_record=None):
     if job.failed:
         return
     try:
         video, output, duration, visual, temp = job.video, job.output, job.duration, job.visual, job.temp
-        candidate = temp / 'result.mp4'
+        candidate = (candidate_dir or temp) / 'result.mp4'
         inputs = ['-i', str(video)]
         filters = []
         for index, (voice, _, start, _) in enumerate(job.clips):
@@ -1146,6 +1157,8 @@ def encode_job(job):
             raise RuntimeError('Kiểm tra âm thanh đầu ra: im lặng hoặc clipping')
         # Hard-link publication is atomic and fails if another process created the
         # destination while processing; candidate and output share a filesystem.
+        if publish_record is not None:
+            write_json_atomic(publish_record, video_signature(candidate))
         os.link(candidate, output)
         job.timing.finish(True)
     except Exception as exc:
@@ -1191,8 +1204,8 @@ def run_batch_jobs(jobs, model):
         for job in jobs:
             translate_job(job)
         tts_worker = TTSWorker()
-        tts_worker.start()
         try:
+            tts_worker.start()
             for job in jobs:
                 tts_job(job, tts_worker)
         finally:
@@ -1205,14 +1218,18 @@ def run_batch_jobs(jobs, model):
 VIDEO_EXTENSIONS = {'.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'}
 
 
+def video_signature(path):
+    info = path.stat()
+    return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
+
+
 def run_web_translation(job, model, directory, *, prepare):
     job.web_translation = directory
     probe_job(job)
     if job.failed:
         return
     try:
-        info = job.video.stat()
-        signature = [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
+        signature = video_signature(job.video)
         with tempfile.TemporaryDirectory(prefix='.ttvideo-', dir=job.output.parent) as temporary:
             job.temp = Path(temporary)
             if prepare:
@@ -1241,8 +1258,8 @@ def run_web_translation(job, model, directory, *, prepare):
                 return
             job.timing.start('tts_alignment')
             worker = TTSWorker()
-            worker.start()
             try:
+                worker.start()
                 tts_job(job, worker)
             finally:
                 worker.stop()
@@ -1254,9 +1271,95 @@ def run_web_translation(job, model, directory, *, prepare):
         job.fail(exc)
 
 
-def run_single(video, output, model, subtitle_position, voice_speed=1.5, voice_volume=0.75, original_volume=0.18, voice_name='Mai Anh', font_scale=1.0, font_path=None, subtitle_color='#FFFF00', subtitle_background_color='#000000', subtitle_background=True, *, lock_voice_speed=False, prepare_web_translation=None, finish_web_translation=None):
+def load_web_export(directory):
+    meta = json.loads((directory / 'job.json').read_text())
+    params = dict(meta['params'])
+    params['subtitle_max_syllables'] = 4 if params.pop('subtitle_length', 'auto') == '4' else None
+    job = Job(Path(meta['video']), Path(meta['output']), recover=True, **params)
+    job.web_translation = directory
+    return job
+
+
+def web_export(job, worker):
+    directory = job.web_translation
+    if job.output.exists():
+        if web_output_published(directory, job.output):
+            write_json_atomic(directory / 'completed.json', True)
+            shutil.rmtree(directory / 'render', ignore_errors=True)
+            return
+        raise RuntimeError('File đầu ra đã tồn tại.')
+    checkpoint = json.loads((directory / 'checkpoint.json').read_text())
+    if checkpoint['video_signature'] != video_signature(job.video):
+        raise RuntimeError('Video nguồn đã thay đổi. Hãy nhận dạng lại video.')
+    job.segments = checkpoint['segments']
+    job.translations = json.loads((directory / 'translations.json').read_text())
+    probe_job(job)
+    if job.failed:
+        return
+    job.temp = directory / 'render'
+    clips_file = job.temp / 'clips.json'
+    # An accepted correction or new recognition always invalidates the render.
+    if clips_file.is_file():
+        clips = json.loads(clips_file.read_text())
+        job.clips = [(job.temp / voice, [(job.temp / png, a, b) for png, a, b in cues], start, end)
+                     for voice, cues, start, end in clips]
+    else:
+        job.temp.mkdir(exist_ok=True)
+        write_json_atomic(directory / 'progress.json', 'Đang tạo giọng đọc và phụ đề')
+        job.timing.start('tts_alignment')
+        tts_job(job, worker)
+        if job.failed:
+            shutil.rmtree(job.temp, ignore_errors=True)
+            return
+        write_json_atomic(clips_file, [(voice.name, [(png.name, a, b) for png, a, b in cues], start, end)
+                                      for voice, cues, start, end in job.clips])
+    write_json_atomic(directory / 'progress.json', 'Đang ghép và kiểm tra video')
+    job.timing.start('encode_validation')
+    with tempfile.TemporaryDirectory(prefix='.ttvideo-', dir=job.output.parent) as temporary:
+        encode_job(job, candidate_dir=Path(temporary), publish_record=directory / 'publication.json')
+    if not job.failed:
+        write_json_atomic(directory / 'completed.json', True)
+        shutil.rmtree(job.temp, ignore_errors=True)
+
+
+def web_output_published(directory, output):
+    record = directory / 'publication.json'
+    try:
+        return record.is_file() and json.loads(record.read_text()) == video_signature(output)
+    except FileNotFoundError:
+        return False
+
+
+def run_web_exports(directories):
+    worker = TTSWorker()
+    shared_error = None
+    try:
+        try:
+            check_environment_once(None)
+        except Exception as exc:
+            shared_error = str(exc)
+        for directory in directories:
+            error_file = directory / 'finish_error.json'
+            try:
+                if shared_error:
+                    raise RuntimeError(shared_error)
+                job = load_web_export(directory)
+                web_export(job, worker)
+                error = job.error
+            except Exception as exc:
+                error = str(exc)
+            if error:
+                if re.search(r'no space left on device|disk full|hết dung lượng', error, re.IGNORECASE):
+                    return 75
+                write_json_atomic(error_file, error)
+    finally:
+        worker.stop()
+    return 0
+
+
+def run_single(video, output, model, subtitle_position, voice_speed=1.5, voice_volume=0.75, original_volume=0.18, voice_name='Mai Anh', font_scale=1.0, font_path=None, subtitle_color='#FFFF00', subtitle_background_color='#000000', subtitle_background=True, *, lock_voice_speed=False, prepare_web_translation=None, finish_web_translation=None, subtitle_max_syllables=None):
     job = Job(video, output, subtitle_position, voice_speed, voice_volume, original_volume, voice_name, font_scale, font_path, subtitle_color, subtitle_background_color, subtitle_background,
-              recover=True, lock_voice_speed=lock_voice_speed)
+              recover=True, lock_voice_speed=lock_voice_speed, subtitle_max_syllables=subtitle_max_syllables)
     if directory := prepare_web_translation or finish_web_translation:
         run_web_translation(job, model, directory, prepare=prepare_web_translation is not None)
     else:
@@ -1268,7 +1371,7 @@ def run_single(video, output, model, subtitle_position, voice_speed=1.5, voice_v
     return 0
 
 
-def run_batch(input_dir, output_dir, model, subtitle_position, voice_speed=1.5, voice_volume=0.75, original_volume=0.18, voice_name='Mai Anh', font_scale=1.0, font_path=None, subtitle_color='#FFFF00', subtitle_background_color='#000000', subtitle_background=True):
+def run_batch(input_dir, output_dir, model, subtitle_position, voice_speed=1.5, voice_volume=0.75, original_volume=0.18, voice_name='Mai Anh', font_scale=1.0, font_path=None, subtitle_color='#FFFF00', subtitle_background_color='#000000', subtitle_background=True, *, subtitle_max_syllables=None):
     output_dir.mkdir(parents=True, exist_ok=True)
     videos = sorted(p for p in input_dir.iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS)
     if not videos:
@@ -1281,7 +1384,8 @@ def run_batch(input_dir, output_dir, model, subtitle_position, voice_speed=1.5, 
             print(f'Bỏ qua {video.name}: đầu ra đã tồn tại hoặc trùng đầu vào ({output})', file=sys.stderr)
             skipped.append(video.name)
             continue
-        jobs.append(Job(video, output, subtitle_position, voice_speed, voice_volume, original_volume, voice_name, font_scale, font_path, subtitle_color, subtitle_background_color, subtitle_background))
+        jobs.append(Job(video, output, subtitle_position, voice_speed, voice_volume, original_volume, voice_name, font_scale, font_path, subtitle_color, subtitle_background_color, subtitle_background,
+                        subtitle_max_syllables=subtitle_max_syllables))
     if jobs:
         run_batch_jobs(jobs, model)
     ok = sum(1 for job in jobs if not job.failed)
@@ -1292,11 +1396,10 @@ def run_batch(input_dir, output_dir, model, subtitle_position, voice_speed=1.5, 
     return 1 if failed else 0
 
 
-def run_jobs_manifest(manifest_path, output_dir, model, subtitle_position, voice_speed=1.5, voice_volume=0.75, original_volume=0.18, voice_name='Mai Anh', font_scale=1.0, font_path=None, subtitle_color='#FFFF00', subtitle_background_color='#000000', subtitle_background=True):
+def run_jobs_manifest(manifest_path, output_dir, model, subtitle_position, voice_speed=1.5, voice_volume=0.75, original_volume=0.18, voice_name='Mai Anh', font_scale=1.0, font_path=None, subtitle_color='#FFFF00', subtitle_background_color='#000000', subtitle_background=True, *, subtitle_max_syllables=None):
     """Batch mode where each video gets its own parameters, read from a JSON
     manifest: [{"video": "...", "output": "...", "voice_name": "...", ...}].
-    Fields left out of an entry fall back to the CLI defaults above. This is
-    how the web UI submits a batch with per-video settings chosen in forms."""
+    Fields left out of an entry fall back to the CLI defaults."""
     try:
         entries = json.loads(manifest_path.read_text())
     except (OSError, ValueError) as exc:
@@ -1343,7 +1446,8 @@ def run_jobs_manifest(manifest_path, output_dir, model, subtitle_position, voice
                          entry.get('font_path', font_path),
                          entry.get('subtitle_color', subtitle_color),
                          entry.get('subtitle_background_color', subtitle_background_color),
-                         entry.get('subtitle_background', subtitle_background)))
+                         entry.get('subtitle_background', subtitle_background),
+                         subtitle_max_syllables=subtitle_max_syllables))
     if jobs:
         run_batch_jobs(jobs, model)
     ok = sum(1 for job in jobs if not job.failed)
@@ -1359,6 +1463,7 @@ def main():
     web_phase = parser.add_mutually_exclusive_group()
     web_phase.add_argument('--prepare-web-translation', type=Path, help=argparse.SUPPRESS)
     web_phase.add_argument('--finish-web-translation', type=Path, help=argparse.SUPPRESS)
+    web_phase.add_argument('--export-web-translations', nargs='+', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('video', type=Path, nargs='?',
                          help='File video, hoặc một thư mục chứa nhiều video để xử lý hàng loạt; '
                               'bỏ qua khi dùng --jobs-manifest')
@@ -1398,7 +1503,10 @@ def main():
     parser.add_argument('--subtitle-background-color', default='#000000', help='Màu nền phụ đề, HEX #RRGGBB. Mặc định #000000')
     parser.add_argument('--subtitle-background', action=argparse.BooleanOptionalAction, default=True,
                         help='Bật nền phụ đề (mặc định); dùng --no-subtitle-background để tắt')
+    parser.add_argument('--subtitle-length', choices=('auto', '4'), default='auto',
+                        help='Mỗi lượt phụ đề tự gom chữ vừa hai dòng (auto) hoặc giới hạn tối đa 4 chữ')
     args = parser.parse_args()
+    subtitle_max_syllables = 4 if args.subtitle_length == '4' else None
     try:
         validate_subtitle_style(args.subtitle_color, args.subtitle_background_color, args.subtitle_background)
     except ValueError as exc:
@@ -1423,6 +1531,8 @@ def main():
         print('Lỗi: --original-volume phải trong khoảng 0-1', file=sys.stderr)
         return 1
     model = Path(os.environ.get('TTVIDEO_WHISPER_MODEL', str(ROOT / '.models/whisper/ggml-large-v3-turbo.bin')))
+    if args.export_web_translations:
+        return run_web_exports(args.export_web_translations)
     if args.prepare_web_translation or args.finish_web_translation:
         if args.jobs_manifest or not args.video or not args.video.is_file():
             parser.error('Dịch qua web yêu cầu một file video đầu vào.')
@@ -1434,7 +1544,8 @@ def main():
         return run_jobs_manifest(args.jobs_manifest.resolve(), output_dir, model,
                                   args.subtitle_position, args.voice_speed, args.voice_volume, args.original_volume, args.voice_name,
                                   args.subtitle_font_scale, str(args.subtitle_font) if args.subtitle_font else None,
-                          args.subtitle_color, args.subtitle_background_color, args.subtitle_background)
+                                  args.subtitle_color, args.subtitle_background_color, args.subtitle_background,
+                                  subtitle_max_syllables=subtitle_max_syllables)
     if args.video is None:
         print('Lỗi: thiếu video, thư mục đầu vào hoặc --jobs-manifest', file=sys.stderr)
         return 1
@@ -1446,7 +1557,8 @@ def main():
         output_dir = (args.output or video.with_name(video.name + '-outputs')).resolve()
         return run_batch(video, output_dir, model, args.subtitle_position, args.voice_speed, args.voice_volume, args.original_volume, args.voice_name,
                           args.subtitle_font_scale, str(args.subtitle_font) if args.subtitle_font else None,
-                          args.subtitle_color, args.subtitle_background_color, args.subtitle_background)
+                          args.subtitle_color, args.subtitle_background_color, args.subtitle_background,
+                          subtitle_max_syllables=subtitle_max_syllables)
     output = (args.output or video.with_name(video.stem + '-vi.mp4')).resolve()
     if video == output or output.exists():
         print('Lỗi: đầu ra đã tồn tại hoặc trùng đầu vào', file=sys.stderr)
@@ -1456,8 +1568,14 @@ def main():
                        args.subtitle_color, args.subtitle_background_color, args.subtitle_background,
                        lock_voice_speed=args.lock_voice_speed,
                        prepare_web_translation=args.prepare_web_translation,
-                       finish_web_translation=args.finish_web_translation)
+                       finish_web_translation=args.finish_web_translation,
+                       subtitle_max_syllables=subtitle_max_syllables)
+
+
+def terminate_pipeline(signum, _frame):
+    raise SystemExit(128 + signum)
 
 
 if __name__ == '__main__':
+    signal.signal(signal.SIGTERM, terminate_pipeline)
     sys.exit(main())

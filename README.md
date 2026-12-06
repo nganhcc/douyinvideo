@@ -2,7 +2,7 @@
 
 CLI nhận một clip tiếng Trung rõ lời (hoặc một thư mục chứa nhiều clip), nhận dạng giọng nói local, dịch sang tiếng Việt, tổng hợp giọng đọc Mai Anh ở nhịp 1,5× và burn phụ đề Việt vào video. Toàn bộ chạy local sau khi đã chuẩn bị model; không gửi video ra ngoài.
 
-Các đoạn được dịch theo batch nhỏ (3 câu) nhưng với ngữ cảnh là toàn bộ lời thoại tiếng Trung gốc của video cộng các câu Việt đã dịch ở phần trước, để xưng hô và thuật ngữ nhất quán xuyên suốt video; đọc tuần tự, giữ độ trễ mỗi đoạn trong 1,5 giây và kết thúc lời đọc trong thời lượng video. Sau khi dịch đúng nghĩa, mặc định có thêm một lượt biên tập lại cho câu văn tự nhiên hơn (tắt được qua `TTVIDEO_TRANSLATION_EDIT_PASS=0`); xem [Dịch tự nhiên hơn](#dịch-tự-nhiên-hơn) bên dưới. Giọng Việt được tạo liền từng câu dịch; phần chữ chia riêng thành các lượt tối đa bốn tiếng theo khoảng trắng, ưu tiên ba đến bốn tiếng. Câu có nhiều lượt chữ được chia thời lượng giọng đọc theo tỉ lệ số tiếng mỗi lượt (không nhận dạng lại giọng Việt), nên các lượt hiện nối tiếp mà không cần bước Whisper thứ hai. Phụ đề phải vừa trong hai dòng.
+Các đoạn được dịch theo batch nhỏ (3 câu) nhưng với ngữ cảnh là toàn bộ lời thoại tiếng Trung gốc của video cộng các câu Việt đã dịch ở phần trước, để xưng hô và thuật ngữ nhất quán xuyên suốt video; đọc tuần tự, giữ độ trễ mỗi đoạn trong 1,5 giây và kết thúc lời đọc trong thời lượng video. Sau khi dịch đúng nghĩa, mặc định có thêm một lượt biên tập lại cho câu văn tự nhiên hơn (tắt được qua `TTVIDEO_TRANSLATION_EDIT_PASS=0`); xem [Dịch tự nhiên hơn](#dịch-tự-nhiên-hơn) bên dưới. Giọng Việt được tạo liền từng câu dịch. Phụ đề Việt vừa tối đa hai dòng theo chiều rộng video, kiểu chữ và cỡ chữ đã chọn. Có thể giới hạn mỗi lượt hiện ở bốn tiếng hoặc để phần mềm tự gom chữ cho vừa khung. Câu có nhiều lượt chữ được chia thời lượng giọng đọc theo tỉ lệ số tiếng mỗi lượt (không nhận dạng lại giọng Việt), nên các lượt hiện nối tiếp mà không cần bước Whisper thứ hai.
 
 Vị trí hiển thị phụ đề Việt là **cố định, do người dùng chọn trước** qua `--subtitle-position` (xem bên dưới) — không còn dò vị trí phụ đề Trung bằng OCR.
 
@@ -31,17 +31,22 @@ Không ghi đè file đã tồn tại. Bản ghi từng đoạn nguồn, bản d
 
 ## Chỉnh tham số bằng giao diện web
 
+Trên macOS, nhấp đúp **Start TTVideo.command** trong Finder để khởi động Web UI và mở trình duyệt. Nếu Web UI đang chạy, file sẽ mở trang hiện có. Bạn cũng có thể chạy từ Terminal bằng lệnh sau.
+
 ```sh
 .venv-voice/bin/python webui.py
 ```
 
-Mở `http://127.0.0.1:8787`, chọn video trong `inputs/`. Khung xem trước hiển thị ảnh thật; kéo thanh thời gian để kiểm tra nhiều cảnh. Kéo khối phụ đề mẫu lên xuống hoặc chỉnh thanh trượt để chọn vị trí cố định cho toàn video. Có thể sửa câu mẫu, chọn kiểu chữ, cỡ chữ, màu chữ và màu nền bằng bảng màu hoặc mã HEX, bật/tắt nền; các thay đổi hiển thị ngay trong khung xem trước; phụ đề mẫu dùng cùng bộ dựng chữ với video xuất nhưng không đưa nội dung mẫu vào bản dịch. Khi câu mẫu không vừa hai dòng hoặc vị trí không đủ vùng an toàn, giao diện sẽ báo lỗi.
+Mở `http://127.0.0.1:8787`. Mỗi video trong `inputs/` có một khung riêng.
 
-Giọng, tốc độ, âm lượng và thiết lập phụ đề được giữ riêng cho mỗi video trong phiên trang đang mở. Tải lại trang sẽ đặt lại mặc định. Khung xem trước chưa áp dụng cho xử lý hàng loạt; nghe thử giọng vẫn dùng mẫu có sẵn, chưa áp dụng tốc độ được chọn. Xem trước chỉ cần FFmpeg/ffprobe và Pillow, không chạy các model dịch hoặc giọng đọc.
+1. Đánh dấu các video cần dịch. Dùng **Chỉnh thông số và xem trước** để chọn giọng, tốc độ, âm lượng, tên đầu ra và kiểu phụ đề cho từng video. Kéo thanh thời gian để xem cảnh khác hoặc kéo trực tiếp phụ đề mẫu để đặt vị trí cố định.
+2. Bấm **Tạo prompt cho video đã chọn**. Khi mỗi video nhận dạng xong, bấm **Sao chép prompt** và dán vào ChatGPT hoặc Claude. Prompt chỉ chứa lời thoại, ID đoạn và hướng dẫn dịch.
+3. Dán JSON trả về vào đúng khung. Web UI kiểm tra ngay và lưu bản dịch hợp lệ. Nếu chỉ thiếu một số đoạn, khung sẽ hiện prompt bổ sung cho các đoạn đó.
+4. Bấm **Xuất video sẵn sàng**. Một lượt xuất dùng chung tiến trình tạo giọng và chạy các video đã có bản dịch hợp lệ. Bạn có thể tiếp tục dán JSON vào các khung còn chờ rồi bấm xuất thêm.
 
-Với một video, chọn **Dịch qua web** rồi bấm **Nhận dạng lời thoại**. Khi Web UI báo đang chờ bản dịch, bấm **Sao chép prompt**, dán vào ChatGPT hoặc Claude, rồi dán JSON trả về vào Web UI và bấm **Kiểm tra và chạy tiếp**. Prompt chứa lời thoại tiếng Trung, ID từng đoạn và hướng dẫn dịch. Video, âm thanh và mốc thời gian giữ trên máy. Chế độ này không cần Ollama.
+Mặc định Web UI dùng giọng Xuân Vĩnh, tốc độ 1,2×, âm lượng giọng Việt 1,0, âm lượng gốc 0,07 và tối đa 4 tiếng mỗi lượt phụ đề. Có thể chọn **Tự gom chữ vừa tối đa 2 dòng** cho từng video. Dịch qua web không cần Ollama. Mục **Dịch một video** vẫn mở được chế độ Ollama và các tác vụ web cũ.
 
-Danh sách **Tác vụ dịch qua web** cho phép mở lại tác vụ đang chờ sau khi tải lại trang hoặc mở lại Web UI. Nếu một câu vẫn quá dài sau khi căn giọng theo nhịp đã chọn, Web UI tạo prompt rút gọn cho riêng đoạn đó. Dán JSON sửa đoạn để tiếp tục lồng giọng với các câu khác đã lưu.
+Lỗi hiển thị trong khung video tương ứng. Có thể tạo lại prompt nếu nhận dạng thất bại, dán bản sửa nếu một câu quá dài hoặc thử xuất lại với JSON đã lưu. Nếu khâu ghép lỗi sau khi đã dựng xong giọng và phụ đề, lần thử sau dùng lại dữ liệu dựng. Sau khi tải lại trang hoặc khởi động lại server, các tác vụ đã gửi cùng prompt và JSON đã lưu vẫn hiện trong danh sách. Nút **Tắt server** dừng tiến trình đang chạy và giải phóng cổng Web UI.
 
 ## Chạy hàng loạt theo thư mục
 
@@ -70,7 +75,7 @@ HF_HUB_CACHE="$PWD/.models/hf-voice" .venv-voice/bin/python translate_video.py -
 ]
 ```
 
-Mỗi job cần `video`; các trường còn lại (`output`, `subtitle_position`, `voice_speed`, `voice_volume`, `original_volume`, `voice_name`, `font_scale`, `font_path`, `subtitle_color`, `subtitle_background_color`, `subtitle_background`) là tùy chọn, thiếu thì lấy theo cờ `--subtitle-position`/`--voice-speed`/... hoặc mặc định của chúng. Thiếu `output` thì dùng `--output-dir` (hoặc cùng thư mục video nguồn nếu không truyền `--output-dir`) với hậu tố `-vi.mp4`. Quy tắc bỏ qua/báo lỗi/tóm tắt giống hệt chế độ thư mục ở trên. `subtitle_background` dùng boolean JSON `true`/`false`; màu chữ/nền dùng chuỗi HEX. Giao diện hàng loạt có lựa chọn màu và bật/tắt nền riêng cho từng video. Đây là cách giao diện web (`webui.py`, mục "Xử lý hàng loạt") gửi một lượt chạy hàng loạt với tham số chọn riêng cho từng video.
+Mỗi job cần `video`; các trường còn lại (`output`, `subtitle_position`, `voice_speed`, `voice_volume`, `original_volume`, `voice_name`, `font_scale`, `font_path`, `subtitle_color`, `subtitle_background_color`, `subtitle_background`) là tùy chọn, thiếu thì lấy theo cờ `--subtitle-position`/`--voice-speed`/... hoặc mặc định của chúng. Thiếu `output` thì dùng `--output-dir` (hoặc cùng thư mục video nguồn nếu không truyền `--output-dir`) với hậu tố `-vi.mp4`. Quy tắc bỏ qua/báo lỗi/tóm tắt giống hệt chế độ thư mục ở trên. `subtitle_background` dùng boolean JSON `true`/`false`; màu chữ/nền dùng chuỗi HEX. Dùng `--subtitle-length 4` để giới hạn bốn tiếng mỗi lượt hiện khi chạy CLI. Mặc định CLI dùng `--subtitle-length auto` để tự gom chữ vừa hai dòng.
 
 ## Dịch tự nhiên hơn
 
