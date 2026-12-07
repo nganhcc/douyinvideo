@@ -10,6 +10,9 @@ Lời nói tiếng Trung nghe được trong video, bao gồm lời dẫn và h�
 **Bản dịch web**:
 Bản tiếng Việt theo từng đoạn **lời thoại gốc**, do mô hình dịch trên web trả về và được người dùng đưa vào pipeline để tạo **giọng đọc Việt** và **phụ đề Việt**.
 
+**Tác vụ bản dịch web**:
+Một lượt xử lý một video nguồn, từ nhận dạng **lời thoại gốc** để tạo yêu cầu dịch đến xuất video bằng **bản dịch web**, kể cả khi cần bổ sung hoặc rút gọn câu dịch.
+
 **Phụ đề gốc**:
 Chữ tiếng Trung xuất hiện theo thời gian để thể hiện lời thoại trong video.
 
@@ -27,6 +30,12 @@ Một phần của phụ đề Việt xuất hiện trong một khoảng thời 
 
 **Giọng đọc Việt**:
 Lời nói tiếng Việt đọc nội dung đã dịch cho video.
+
+**Căn giọng đọc Việt**:
+Xác định thời điểm phát từng đoạn **giọng đọc Việt** theo **lời thoại gốc**, sao cho các đoạn giữ đúng thứ tự, không chồng nhau và nằm trong thời lượng video.
+
+**Thiết lập xuất theo video**:
+Các lựa chọn về **giọng đọc Việt**, âm lượng và cách trình bày **phụ đề Việt** dùng để xuất một video.
 
 **Vị trí phụ đề cố định**:
 Tọa độ mép dưới khối phụ đề Việt, do người dùng chọn trước khi chạy (tham số `--subtitle-position`, tỉ lệ 0–1 tính từ đỉnh khung hình xuống) và giữ nguyên cho toàn bộ video. Thay thế cho cơ chế định vị bằng OCR trước đây.

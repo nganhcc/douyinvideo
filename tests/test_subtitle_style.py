@@ -1,4 +1,5 @@
 """Style pixels and propagation through CLI and manifest, without running models."""
+import io
 import json
 from pathlib import Path
 import sys
@@ -11,6 +12,8 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import translate_video as video
 import webui
+from export_settings import ExportSettings
+from web_translation import WebTranslationTask
 
 
 class SubtitleStyleTests(unittest.TestCase):
@@ -46,10 +49,10 @@ class SubtitleStyleTests(unittest.TestCase):
                 with self.subTest(flags=flags), patch.object(sys, 'argv', ['translate_video.py', str(source), *flags]), \
                         patch.object(video, 'run_batch_jobs') as run:
                     self.assertEqual(video.main(), 0)
-                    job = run.call_args.args[0][0]
-                    self.assertEqual(job.voice_speed, 1.5)
-                    self.assertEqual((job.subtitle_color, job.subtitle_background_color, job.subtitle_background,
-                                      job.subtitle_max_syllables), expected)
+                    settings = run.call_args.args[0][0].settings
+                    self.assertEqual(settings.voice_speed, 1.5)
+                    self.assertEqual((settings.subtitle_color, settings.subtitle_background_color,
+                                      settings.subtitle_background, settings.subtitle_max_syllables), expected)
 
     def test_manifest_inherits_cli_style_and_allows_per_video_overrides(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -61,13 +64,72 @@ class SubtitleStyleTests(unittest.TestCase):
                 dict(video=str(root / 'a.mp4')),
                 dict(video=str(root / 'b.mp4'), subtitle_color='#ABCDEF', subtitle_background=False, voice_speed=1.8)]))
             with patch.object(video, 'run_batch_jobs') as run:
-                self.assertEqual(video.run_jobs_manifest(manifest, root / 'out', None, .91,
-                                 subtitle_background_color='#112233'), 0)
-            first, second = run.call_args.args[0]
+                defaults = ExportSettings(subtitle_background_color='#112233', subtitle_length='4')
+                self.assertEqual(video.run_jobs_manifest(manifest, root / 'out', None, defaults), 0)
+            first, second = (job.settings for job in run.call_args.args[0])
             self.assertEqual((first.voice_speed, first.subtitle_color, first.subtitle_background), (1.5, '#FFFF00', True))
             self.assertEqual((second.voice_speed, second.subtitle_color, second.subtitle_background), (1.8, '#ABCDEF', False))
             self.assertEqual(first.subtitle_background_color, '#112233')
             self.assertEqual(second.subtitle_background_color, '#112233')
+            self.assertEqual(second.subtitle_max_syllables, 4)
+
+    def test_manifest_reports_the_video_and_invalid_field_before_running_jobs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, second = root / 'first.mp4', root / 'second.mp4'
+            first.touch()
+            second.touch()
+            manifest = root / 'jobs.json'
+            output = root / 'out'
+            for field, value in [('subtitle_position', 0), ('voice_speed', 2.5), ('voice_volume', False),
+                                 ('original_volume', float('nan')), ('font_scale', '1.5'),
+                                 ('font_path', str(root / 'missing.ttf')), ('voice_name', 'Unknown')]:
+                with self.subTest(field=field):
+                    manifest.write_text(json.dumps([{'video': str(first)}, {'video': str(second), field: value}]))
+                    with patch.object(video, 'run_batch_jobs') as run, patch('sys.stderr', new_callable=io.StringIO) as error:
+                        self.assertEqual(video.run_jobs_manifest(manifest, output, None, ExportSettings()), 1)
+                    self.assertIn(f'({second}): {field}:', error.getvalue())
+                    run.assert_not_called()
+                    self.assertFalse(output.exists())
+
+    def test_legacy_web_task_reopens_with_cli_auto_length_and_existing_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            task = WebTranslationTask(root / 'task')
+            historical = {
+                'subtitle_position': .82, 'voice_name': 'Mai Anh', 'voice_speed': 1.5,
+                'voice_volume': .75, 'original_volume': .18, 'font_scale': 1.25,
+                'font_path': str(root / 'font.ttf'), 'lock_voice_speed': True,
+                'subtitle_color': '#ABCDEF', 'subtitle_background_color': '#123456',
+                'subtitle_background': False,
+            }
+            task.create({'video': str(root / 'source.mp4'), 'output': str(root / 'out.mp4'),
+                         'params': historical})
+            settings = video.load_web_export(task.directory).settings
+            self.assertEqual(settings.as_saved(), {**historical, 'subtitle_length': 'auto'})
+            self.assertIsNone(settings.subtitle_max_syllables)
+            flags = settings.cli_args()
+            self.assertEqual(flags[flags.index('--subtitle-length') + 1], 'auto')
+            self.assertIn('--lock-voice-speed', flags)
+            self.assertIn('--no-subtitle-background', flags)
+            older_settings = ExportSettings.from_saved({
+                **historical, 'font_path': '', 'subtitle_max_syllables': 4,
+            })
+            self.assertIsNone(older_settings.font_path)
+            self.assertIsNone(older_settings.subtitle_max_syllables)
+
+    def test_web_and_cli_keep_distinct_subtitle_position_limits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'source.mp4'
+            source.touch()
+            with (patch.object(sys, 'argv', ['translate_video.py', str(source), '--subtitle-position', '.05']),
+                  patch.object(video, 'run_batch_jobs') as run):
+                self.assertEqual(video.main(), 0)
+            self.assertEqual(run.call_args.args[0][0].settings.subtitle_position, .05)
+            with (patch.object(webui, 'INPUT_DIR', root), patch.object(webui, 'OUTPUT_DIR', root)):
+                with self.assertRaisesRegex(ValueError, 'subtitle_position'):
+                    webui.read_job_form({'video': source.name, 'subtitle_position': '.05'}.get)
 
     def test_page_renders_single_video_settings_with_new_defaults(self):
         with patch.object(webui, 'list_videos', return_value=['clip.mp4']):
