@@ -21,6 +21,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import webui
 from translate_video import subtitle_image
+from web_translation import video_signature, write_json_atomic
 
 
 class PreviewTests(unittest.TestCase):
@@ -191,6 +192,19 @@ class PreviewTests(unittest.TestCase):
             urllib.request.urlopen(self.base + '/run-batch', data=b'{}')
         self.assertEqual(exc.exception.code, 404)
 
+    def test_page_serves_the_shared_preview_editor_as_a_module(self):
+        status, _, page = self.request('/')
+        self.assertEqual(status, 200)
+        self.assertIn(b'<script type="module" src="/batch.js"></script>', page)
+        status, headers, batch = self.request('/batch.js')
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get_content_type(), 'application/javascript')
+        self.assertIn(b"from '/preview-editor.js'", batch)
+        status, headers, editor = self.request('/preview-editor.js')
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get_content_type(), 'application/javascript')
+        self.assertIn(b'export function createPreviewEditor', editor)
+
     def test_web_batch_checks_answers_separately_and_exports_only_ready_videos(self):
         def post(action, body):
             req = urllib.request.Request(f'{self.base}/batch-web/{action}',
@@ -217,10 +231,10 @@ class PreviewTests(unittest.TestCase):
             if video.name == 'tall.mp4' and not allow_tall.is_set():
                 webui.jobs[job_id]['log'].append('Lỗi nhận dạng thử nghiệm')
                 return
-            webui.write_json_atomic(cache / job_id / 'checkpoint.json', {
+            write_json_atomic(cache / job_id / 'checkpoint.json', {
                 'segments': [{'text': '你好'}, {'text': '再见'}],
                 'prompt': job_id,
-                'video_signature': webui.video_signature(video),
+                'video_signature': video_signature(video),
             })
 
         def export(command, **kwargs):
@@ -228,12 +242,12 @@ class PreviewTests(unittest.TestCase):
             exported.append([path.name for path in directories])
             for path in directories:
                 if path.name == tall and not (path / 'tested_repair').is_file():
-                    webui.write_json_atomic(path / 'repair.json', {
+                    write_json_atomic(path / 'repair.json', {
                         'id': 1, 'request_id': 'r1', 'translation': 'Xin chào', 'prompt': 'Sửa đoạn 1',
                     })
                     (path / 'tested_repair').touch()
                 else:
-                    webui.write_json_atomic(path / 'completed.json', True)
+                    write_json_atomic(path / 'completed.json', True)
             return subprocess.CompletedProcess(command, 0, '', '')
 
         def answer(video, job_id, request_id, **lines):
@@ -292,12 +306,13 @@ class PreviewTests(unittest.TestCase):
         submitted = {}
         ready = threading.Event()
 
-        def capture(job_id, video_path, output_path, params, *, web_phase):
-            submitted[web_phase] = params
+        def capture(job_id, video_path, output_path, settings, *, web_phase):
+            submitted[web_phase] = settings.as_saved()
             ready.set()
 
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(webui, 'WEB_TRANSLATION_DIR', Path(directory)), \
+                patch.object(webui, 'OUTPUT_DIR', Path(directory)), \
                 patch.object(webui, 'run_job', side_effect=capture):
             data = urllib.parse.urlencode(dict(video='wide.mp4', output='default-preview-test.mp4')).encode()
             with urllib.request.urlopen(self.base + '/run', data=data) as response:
@@ -318,21 +333,34 @@ class PreviewTests(unittest.TestCase):
             ready.clear()
             webui.jobs.pop(job_id)
             checkpoint = Path(directory, job_id, 'checkpoint.json')
-            checkpoint.write_text(json.dumps({'segments': [{}], 'prompt': 'Prompt mẫu'}))
+            checkpoint.write_text(json.dumps({'segments': [{}, {}], 'prompt': 'Prompt mẫu'}))
             answer = json.dumps({'request_id': job_id, 'translations': [{'id': 1, 'translation': 'Xin chào'}]})
             request = urllib.request.Request(self.base + '/web-translation',
                 data=json.dumps({'job_id': job_id, 'answer': answer}).encode(),
                 headers={'Content-Type': 'application/json'})
+            output = Path(directory, 'default-preview-test.mp4')
+            output.write_bytes(b'existing video')
+            with self.assertRaises(urllib.error.HTTPError) as conflict:
+                urllib.request.urlopen(request)
+            self.assertEqual(conflict.exception.code, 409)
+            self.assertEqual(output.read_bytes(), b'existing video')
+            output.unlink()
+            with self.assertRaises(urllib.error.HTTPError) as incomplete:
+                urllib.request.urlopen(request)
+            self.assertEqual(incomplete.exception.code, 400)
+            self.assertIn('thiếu ID 2', json.load(incomplete.exception)['error'])
+            self.assertFalse(ready.is_set())
+            checkpoint.write_text(json.dumps({'segments': [{}], 'prompt': 'Prompt mẫu'}))
             with urllib.request.urlopen(request) as response:
                 self.assertEqual(response.status, 200)
             self.assertTrue(ready.wait(timeout=2))
-            self.assertEqual(submitted['finish'], {**params, 'font_path': str(params['font_path'])})
+            self.assertEqual(submitted['finish'], params)
 
     def test_submit_keeps_selected_parameters_and_never_uses_sample_text(self):
         submitted = {}
         finished = threading.Event()
-        def capture(job_id, video_path, output_path, params):
-            submitted.update(params)
+        def capture(job_id, video_path, output_path, settings):
+            submitted.update(settings.as_saved())
             finished.set()
         data = urllib.parse.urlencode(dict(video='wide.mp4', output='preview-test-output.mp4',
             subtitle_position='.72', font_scale='1.5', font_style='arial_bold',
@@ -348,7 +376,7 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(submitted['subtitle_position'], .72)
         self.assertEqual(submitted['subtitle_length'], 'auto')
         self.assertEqual(submitted['font_scale'], 1.5)
-        self.assertEqual(submitted['font_path'], webui.FONT_CHOICES['arial_bold'][1])
+        self.assertEqual(submitted['font_path'], str(webui.FONT_CHOICES['arial_bold'][1]))
         self.assertEqual(submitted['subtitle_color'], '#ABCDEF')
         self.assertEqual(submitted['subtitle_background_color'], '#112233')
         self.assertIs(submitted['subtitle_background'], False)

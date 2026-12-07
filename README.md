@@ -77,6 +77,8 @@ HF_HUB_CACHE="$PWD/.models/hf-voice" .venv-voice/bin/python translate_video.py -
 
 Mỗi job cần `video`; các trường còn lại (`output`, `subtitle_position`, `voice_speed`, `voice_volume`, `original_volume`, `voice_name`, `font_scale`, `font_path`, `subtitle_color`, `subtitle_background_color`, `subtitle_background`) là tùy chọn, thiếu thì lấy theo cờ `--subtitle-position`/`--voice-speed`/... hoặc mặc định của chúng. Thiếu `output` thì dùng `--output-dir` (hoặc cùng thư mục video nguồn nếu không truyền `--output-dir`) với hậu tố `-vi.mp4`. Quy tắc bỏ qua/báo lỗi/tóm tắt giống hệt chế độ thư mục ở trên. `subtitle_background` dùng boolean JSON `true`/`false`; màu chữ/nền dùng chuỗi HEX. Dùng `--subtitle-length 4` để giới hạn bốn tiếng mỗi lượt hiện khi chạy CLI. Mặc định CLI dùng `--subtitle-length auto` để tự gom chữ vừa hai dòng.
 
+Giá trị ghi đè trong manifest tuân theo cùng phạm vi với các cờ CLI tương ứng. CLI báo video và trường có giá trị sai trước khi bắt đầu nhận dạng.
+
 ## Dịch tự nhiên hơn
 
 Bản dịch chạy 2 lượt gọi model Qwen3 (`TTVIDEO_OLLAMA_MODEL`, mặc định `qwen3:8b`) cho mỗi đoạn: lượt dịch (giữ đúng nghĩa, số liệu) rồi lượt biên tập lại cho câu văn tự nhiên như người Việt bản ngữ viết, không đổi nghĩa. Cả hai lượt đều thấy toàn bộ lời thoại tiếng Trung gốc của video và các câu Việt đã xử lý ở phần trước, để xưng hô/thuật ngữ nhất quán xuyên video thay vì chỉ dựa vào vài câu lân cận.

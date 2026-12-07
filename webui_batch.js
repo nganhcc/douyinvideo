@@ -1,9 +1,12 @@
+import {createPreviewEditor} from '/preview-editor.js';
+
 const prepareAll = document.getElementById('prepare_all');
 const exportReady = document.getElementById('export_ready');
 const batchMessage = document.getElementById('batch_message');
 const cardList = document.getElementById('video_tasks');
 const singleVideo = document.getElementById('single_video');
-const formHome = document.getElementById('form_home');
+const form = document.getElementById('form');
+const editor = createPreviewEditor(form, document.getElementById('form_home'));
 const cards = new Map();
 let editing = null;
 let requesting = false;
@@ -54,28 +57,17 @@ function updateBatchButtons() {
   exportReady.textContent = ready ? `Xuất ${ready} video` : 'Xuất video sẵn sàng';
 }
 
-function stateFromTask(task) {
-  const params = task.params;
-  return {
-    ...defaults, ...Object.fromEntries(stateIds.filter(key => key in params).map(key => [key, String(params[key])])),
-    font_style: task.font_style,
-    voice_speed_policy: params.lock_voice_speed ? 'locked' : 'auto',
-    output: task.output,
-  };
-}
-
 function updateSettings(card) {
-  const state = videoStates.get(card.name) || defaults;
+  const state = editor.settings(card.name);
   const length = state.subtitle_length === 'auto' ? 'Tự gom tối đa 2 dòng' : 'Tối đa 4 tiếng';
   card.settings.textContent = `${state.voice_name} · ${Number(state.voice_speed).toLocaleString('vi')}× · ${length}`;
 }
 
 function closeEditor() {
   if (!editing) return;
-  saveVideoState();
+  editor.close();
   updateSettings(editing);
   editing.edit.textContent = 'Chỉnh thông số và xem trước';
-  formHome.append(form);
   editing = null;
 }
 
@@ -91,10 +83,8 @@ function editVideo(card) {
   }
   singleVideo.open = false;
   editing = card;
-  card.slot.append(form);
   card.edit.textContent = 'Đóng thông số';
-  videoSelect.value = card.name;
-  selectPreviewVideo();
+  editor.open(card.name, card.slot);
   renderCard(card);
   updateBatchButtons();
 }
@@ -125,7 +115,12 @@ function renderCard(card) {
 function applyTask(card, task) {
   if (editing === card && !editableStates.has(task.state)) closeEditor();
   if (task.id !== card.task?.id) {
-    videoStates.set(card.name, stateFromTask(task));
+    editor.restoreSettings(card.name, {
+      ...task.params,
+      font_style: task.font_style,
+      voice_speed_policy: task.params.lock_voice_speed ? 'locked' : 'auto',
+      output: task.output,
+    });
     card.newRun = false;
   }
   card.task = task;
@@ -165,16 +160,11 @@ async function batchAction(action, body, display) {
 
 function prepareCards(selected) {
   if (!selected.length || requesting) return;
-  if (editing) {
-    if (!form.reportValidity()) return;
-    saveVideoState();
-  }
+  if (editing && !form.reportValidity()) return;
   const videos = selected.map(card => {
     if (!card.task || card.newRun) card.answer.value = '';
     card.answerMessage.textContent = '';
-    const draft = videoStates.get(card.name) || defaults;
-    return Object.fromEntries([['video', card.name], ...stateIds.filter(key => !key.startsWith('preview_'))
-      .map(key => [key, draft[key]]).filter(([, value]) => value !== '')]);
+    return {video: card.name, ...editor.settings(card.name)};
   });
   batchAction('prepare', {videos}, results => {
     let count = 0;
@@ -213,12 +203,11 @@ async function validateAnswer(card) {
 }
 
 const template = document.getElementById('video_task_template');
-for (const option of videoSelect.options) {
-  if (!option.value) continue;
+for (const name of editor.videos) {
   const node = template.content.firstElementChild.cloneNode(true);
   const find = selector => node.querySelector(selector);
   const card = {
-    name: option.value, checkbox: find('.select-video'), edit: find('.edit-video'),
+    name, checkbox: find('.select-video'), edit: find('.edit-video'),
     slot: find('.editor-slot'), settings: find('.video-settings'), status: find('.task-state'),
     translation: find('.task-translation'), prompt: find('.video-prompt'), answer: find('.video-answer'),
     answerMessage: find('.answer-message'), download: find('.video-download'),
@@ -255,7 +244,9 @@ if (!cards.size) batchMessage.textContent = 'Chưa có video trong inputs/. Thê
 singleVideo.addEventListener('toggle', () => {
   if (singleVideo.open) {
     closeEditor();
-    if (activeVideo !== videoSelect.value || !duration) selectPreviewVideo();
+    editor.open();
+  } else if (!editing) {
+    editor.close();
   }
 });
 form.addEventListener('input', () => {
