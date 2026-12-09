@@ -415,6 +415,10 @@ PAGE = """<!doctype html>
   .task-heading, .task-tools {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .6rem; }}
   .task-heading label {{ display: inline-flex; align-items: center; gap: .35rem; margin: 0; }}
   .video-task textarea {{ width: 100%; box-sizing: border-box; margin: .25rem 0; }}
+  .task-translation:has(.manual-repair:not([hidden])) {{
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1rem;
+  }}
+  .repair-source {{ white-space: pre-wrap; }}
   .video-task pre {{ white-space: pre-wrap; max-height: 14rem; overflow: auto; }}
   .video-task form {{ border-top: 1px solid #ddd; margin-top: .8rem; }}
   .video-task form #video_field, .video-task form #mode_field, .video-task form #run_video {{ display: none; }}
@@ -453,14 +457,26 @@ PAGE = """<!doctype html>
       <a class="video-download" hidden>Tải video</a>
     </div>
     <div class="task-translation" hidden>
-      <label>Prompt cho ChatGPT hoặc Claude
-        <textarea class="video-prompt" rows="4" readonly></textarea>
-      </label>
-      <button type="button" class="copy-prompt">Sao chép prompt</button>
-      <label>JSON trả về
-        <textarea class="video-answer" rows="4" spellcheck="false"></textarea>
-      </label>
-      <span class="hint answer-message" role="status"></span>
+      <div>
+        <label>Prompt cho ChatGPT hoặc Claude
+          <textarea class="video-prompt" rows="4" readonly></textarea>
+        </label>
+        <button type="button" class="copy-prompt">Sao chép prompt</button>
+        <label>JSON trả về
+          <textarea class="video-answer" rows="4" spellcheck="false"></textarea>
+        </label>
+        <span class="hint answer-message" role="status"></span>
+      </div>
+      <section class="manual-repair" aria-label="Tự sửa câu dịch" hidden>
+        <strong>Lời thoại tiếng Trung</strong>
+        <p class="repair-source" lang="zh"></p>
+        <p class="hint repair-hint"></p>
+        <label>Tự sửa câu tiếng Việt
+          <textarea class="repair-text" rows="4"></textarea>
+        </label>
+        <button type="button" class="save-repair">Lưu và thử xuất lại</button>
+        <span class="hint repair-message" role="status"></span>
+      </section>
     </div>
     <details class="video-log" hidden><summary>Tiến trình</summary><pre></pre></details>
   </article>
@@ -1031,7 +1047,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/web-translation':
             self._handle_web_translation()
             return
-        if self.path in ('/batch-web/prepare', '/batch-web/answer', '/batch-web/export'):
+        if self.path in ('/batch-web/prepare', '/batch-web/answer', '/batch-web/repair', '/batch-web/export'):
             self._handle_batch()
             return
         if self.path != '/run':
@@ -1087,13 +1103,18 @@ class Handler(BaseHTTPRequestHandler):
                 tasks = batch_tasks()
                 if self.path == '/batch-web/prepare':
                     result = self._prepare_batch(body['videos'], tasks)
-                elif self.path == '/batch-web/answer':
-                    name, answer, job_id = body['video'], body['answer'], body['id']
+                elif self.path in ('/batch-web/answer', '/batch-web/repair'):
+                    name, job_id = body['video'], body['id']
                     directory, meta = tasks[name]
                     if directory.name != job_id:
                         raise ValueError('Tác vụ chưa sẵn sàng nhận bản dịch.')
                     state = batch_job_status(directory, meta)['state']
-                    if WebTranslationTask(directory).accept_answer(answer, state=state, batch=True):
+                    task = WebTranslationTask(directory)
+                    if self.path == '/batch-web/repair':
+                        task.accept_manual_repair(body['translation'], body['request_id'],
+                                                  state=state, output=Path(meta['output']))
+                        enqueue_batch('finish', [directory])
+                    elif task.accept_answer(body['answer'], state=state, batch=True):
                         jobs.pop(directory.name, None)
                     result = batch_job_status(directory, meta)
                 else:

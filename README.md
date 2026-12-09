@@ -46,7 +46,9 @@ Mở `http://127.0.0.1:8787`. Mỗi video trong `inputs/` có một khung riêng
 
 Mặc định Web UI dùng giọng Xuân Vĩnh, tốc độ 1,2×, âm lượng giọng Việt 1,0, âm lượng gốc 0,07 và tối đa 4 tiếng mỗi lượt phụ đề. Có thể chọn **Tự gom chữ vừa tối đa 2 dòng** cho từng video. Dịch qua web không cần Ollama. Mục **Dịch một video** vẫn mở được chế độ Ollama và các tác vụ web cũ.
 
-Lỗi hiển thị trong khung video tương ứng. Có thể tạo lại prompt nếu nhận dạng thất bại, dán bản sửa nếu một câu quá dài hoặc thử xuất lại với JSON đã lưu. Nếu khâu ghép lỗi sau khi đã dựng xong giọng và phụ đề, lần thử sau dùng lại dữ liệu dựng. Sau khi tải lại trang hoặc khởi động lại server, các tác vụ đã gửi cùng prompt và JSON đã lưu vẫn hiện trong danh sách. Nút **Tắt server** dừng tiến trình đang chạy và giải phóng cổng Web UI.
+Lỗi hiển thị trong khung video tương ứng. Khi cần rút gọn một câu, bạn có thể sao chép prompt và dán JSON trả về, hoặc sửa câu tiếng Việt ngay trên thẻ video. Ô sửa có sẵn câu hiện tại, lời thoại tiếng Trung ở phía trên và số tiếng gợi ý. Bấm **Lưu và thử xuất lại** để lưu câu sửa và thử xuất riêng video đó. Nếu vẫn thiếu thời gian, thẻ video hiện câu cần chỉnh tiếp.
+
+Có thể tạo lại prompt nếu nhận dạng thất bại hoặc thử xuất lại với JSON đã lưu. Nếu khâu ghép lỗi sau khi đã dựng xong giọng và phụ đề, lần thử sau dùng lại dữ liệu dựng. Sau khi tải lại trang hoặc khởi động lại server, các tác vụ đã gửi cùng prompt và JSON đã lưu vẫn hiện trong danh sách. Nút **Tắt server** dừng tiến trình đang chạy và giải phóng cổng Web UI.
 
 ## Chạy hàng loạt theo thư mục
 

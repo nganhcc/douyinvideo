@@ -127,14 +127,34 @@ class WebTranslationTask:
             filename = f'{state}.json'
             if self._has(filename):
                 fix = self._read(filename)
+                if state == 'repair':
+                    segment = fix['id']
+                    return {
+                        'state': 'repair', 'prompt': fix['prompt'], 'message': f'Cần rút gọn đoạn {segment}.',
+                        'repair': {
+                            'request_id': fix['request_id'], 'source': checkpoint['segments'][segment - 1]['text'],
+                            'translation': fix['translation'], 'target_words': fix['target_words'],
+                        },
+                    }
                 return {'state': state, 'prompt': fix['prompt'],
-                        'message': fix.get('message') or f"Cần rút gọn đoạn {fix['id']}."}
+                        'message': fix['message']}
         if self._has('translations.json'):
             if self._has('finish_error.json') or export_error:
                 return {'state': 'finish_failed',
                         'message': export_error or self._read('finish_error.json')}
             return {'state': 'ready', 'message': notice}
         return {'state': 'waiting', 'prompt': checkpoint['prompt']}
+
+    def accept_manual_repair(self, translation, request_id, *, state, output):
+        if state != 'repair':
+            raise AnswerUnavailable('Tác vụ chưa sẵn sàng nhận câu sửa.')
+        repair = self._read('repair.json')
+        if request_id != repair['request_id']:
+            raise AnswerUnavailable('Đoạn cần sửa đã thay đổi. Hãy kiểm tra câu đang hiển thị.')
+        answer = json.dumps({'request_id': request_id, 'translations': [
+            {'id': repair['id'], 'translation': translation},
+        ]}, ensure_ascii=False)
+        self.accept_answer(answer, state=state, batch=True, output=output)
 
     def accept_answer(self, answer, *, state, batch, output=None):
         """Return whether all necessary translations are now available."""

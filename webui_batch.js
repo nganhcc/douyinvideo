@@ -107,6 +107,15 @@ function renderCard(card) {
     card.download.textContent = 'Tải ' + task.output;
   }
   if (card.prompt.value !== (task?.prompt || '')) card.prompt.value = task?.prompt || '';
+  const repair = task?.repair;
+  card.manualRepair.hidden = state !== 'repair' || !repair;
+  if (repair && repair.request_id !== card.repairRequest) {
+    card.repairRequest = repair.request_id;
+    card.repairSource.textContent = repair.source;
+    card.repairHint.textContent = `Thử rút còn khoảng ${repair.target_words} tiếng. Giữ ý chính, tên riêng, số liệu và phủ định.`;
+    card.repairText.value = repair.translation;
+    card.repairMessage.textContent = '';
+  }
   card.log.hidden = !task?.log.length;
   if (task?.log.length) card.log.querySelector('pre').textContent = task.log.join('\n');
   updateSettings(card);
@@ -202,6 +211,41 @@ async function validateAnswer(card) {
   }
 }
 
+async function saveRepair(card) {
+  const task = card.task;
+  const translation = card.repairText.value.trim();
+  if (card.validating || task?.state !== 'repair' || !task.repair) return;
+  if (!translation) {
+    card.repairMessage.textContent = 'Hãy nhập câu tiếng Việt.';
+    return;
+  }
+
+  clearTimeout(card.answerTimer);
+  card.validating = true;
+  card.saveRepair.disabled = true;
+  card.repairText.readOnly = true;
+  card.answer.readOnly = true;
+  card.repairMessage.textContent = 'Đang lưu câu dịch…';
+  try {
+    const updated = await batchAPI('repair', {
+      video: card.name, id: task.id, request_id: task.repair.request_id, translation,
+    });
+    ++statusVersion;
+    card.answer.value = '';
+    card.answerMessage.textContent = '';
+    card.repairMessage.textContent = '';
+    applyTask(card, updated);
+    updateBatchButtons();
+  } catch (error) {
+    card.repairMessage.textContent = error.message;
+  } finally {
+    card.validating = false;
+    card.saveRepair.disabled = false;
+    card.repairText.readOnly = false;
+    card.answer.readOnly = false;
+  }
+}
+
 const template = document.getElementById('video_task_template');
 for (const name of editor.videos) {
   const node = template.content.firstElementChild.cloneNode(true);
@@ -212,6 +256,8 @@ for (const name of editor.videos) {
     translation: find('.task-translation'), prompt: find('.video-prompt'), answer: find('.video-answer'),
     answerMessage: find('.answer-message'), download: find('.video-download'),
     retry: find('.retry-video'), log: find('.video-log'),
+    manualRepair: find('.manual-repair'), repairSource: find('.repair-source'), repairHint: find('.repair-hint'),
+    repairText: find('.repair-text'), repairMessage: find('.repair-message'), saveRepair: find('.save-repair'),
   };
   find('.video-name').textContent = card.name;
   card.checkbox.addEventListener('change', updateBatchButtons);
@@ -235,6 +281,7 @@ for (const name of editor.videos) {
     card.answerMessage.textContent = '';
     card.answerTimer = setTimeout(() => validateAnswer(card), 450);
   });
+  card.saveRepair.addEventListener('click', () => saveRepair(card));
   cards.set(card.name, card);
   cardList.append(node);
   renderCard(card);

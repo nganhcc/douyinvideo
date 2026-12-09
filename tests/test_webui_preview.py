@@ -241,11 +241,10 @@ class PreviewTests(unittest.TestCase):
             directories = [Path(path) for path in command[4:]]
             exported.append([path.name for path in directories])
             for path in directories:
-                if path.name == tall and not (path / 'tested_repair').is_file():
-                    write_json_atomic(path / 'repair.json', {
-                        'id': 1, 'request_id': 'r1', 'translation': 'Xin chào', 'prompt': 'Sửa đoạn 1',
-                    })
-                    (path / 'tested_repair').touch()
+                if path.name == tall and exported.count([tall]) == 1:
+                    webui.WebTranslationTask(path).request_shorter_translation(1, 1, '你好', 'Xin chào')
+                elif path.name == tall and exported.count([tall]) == 2:
+                    webui.WebTranslationTask(path).request_shorter_translation(2, 1, '再见', 'Tạm biệt')
                 else:
                     write_json_atomic(path / 'completed.json', True)
             return subprocess.CompletedProcess(command, 0, '', '')
@@ -292,15 +291,28 @@ class PreviewTests(unittest.TestCase):
                 status('tall.mp4', 'waiting')
                 self.assertEqual(answer('tall.mp4', tall, tall, id1='Xin chào', id2='Tạm biệt')[1]['state'], 'ready')
                 self.assertEqual(post('export', {})[1]['count'], 1)
-                status('tall.mp4', 'repair')
-                self.assertEqual(answer('tall.mp4', tall, 'r1', id1='Xin chào')[0], 400)
-                self.assertEqual(answer('tall.mp4', tall, 'r1', id1='Chào bạn')[1]['state'], 'ready')
+                first_repair = status('tall.mp4', 'repair')['repair']['request_id']
+                self.assertEqual(answer('tall.mp4', tall, first_repair, id1='Xin chào')[0], 400)
+                self.assertEqual(answer('tall.mp4', tall, first_repair, id1='Chào bạn')[1]['state'], 'ready')
                 self.assertEqual(json.loads((cache / tall / 'translations.json').read_text()), ['Chào bạn', 'Tạm biệt'])
                 self.assertEqual(post('export', {})[1]['count'], 1)
+                task = status('tall.mp4', 'repair')
+                request_id = task['repair']['request_id']
+                self.assertEqual(task['repair'], {'request_id': request_id, 'source': '再见',
+                                                 'translation': 'Tạm biệt', 'target_words': 1})
+                self.assertTrue(task['prompt'])
+                repair = {'video': 'tall.mp4', 'id': tall, 'request_id': request_id, 'translation': ' Hẹn gặp lại '}
+                self.assertEqual(post('repair', {**repair, 'request_id': first_repair})[0], 400)
+                for invalid in (' ', '再见', 'Tạm biệt'):
+                    self.assertEqual(post('repair', {**repair, 'translation': invalid})[0], 400)
+                self.assertEqual(post('repair', repair)[1]['state'], 'queued')
                 status('tall.mp4', 'completed')
+                self.assertEqual(json.loads((cache / tall / 'translations.json').read_text()),
+                                 ['Chào bạn', 'Hẹn gặp lại'])
+                self.assertEqual(post('repair', repair)[0], 400)
                 for queue in webui.batch_queues.values():
                     queue.join()
-                self.assertEqual(exported, [[wide], [tall], [tall]])
+                self.assertEqual(exported, [[wide], [tall], [tall], [tall]])
 
     def test_web_translation_defaults_are_saved_and_restored(self):
         submitted = {}
